@@ -8,6 +8,7 @@ import unittest
 import zipfile
 from io import BytesIO
 from pathlib import Path
+from unittest.mock import patch
 
 import sigma_engine
 
@@ -185,13 +186,18 @@ class TestSigmaEngine(unittest.TestCase):
             self.assertEqual(remaining, {"legacy_pack"})
 
     def test_format_genai_error_messages(self) -> None:
-        msg = sigma_engine.format_genai_error(RuntimeError("429 RESOURCE_EXHAUSTED quota"))
-        self.assertIn("429", msg)
+        with patch.object(sigma_engine, "PROJECT_ID", None):
+            msg_missing = sigma_engine.format_genai_error(RuntimeError("anything"))
+            self.assertIn("GCP_PROJECT_ID", msg_missing)
 
-        msg_404 = sigma_engine.format_genai_error(
-            RuntimeError("404 NOT_FOUND model"), model_name="gemini-3.1-pro-preview"
-        )
-        self.assertIn("gemini-3.1-pro-preview", msg_404)
+        with patch.object(sigma_engine, "PROJECT_ID", "demo-ci-project"):
+            msg = sigma_engine.format_genai_error(RuntimeError("429 RESOURCE_EXHAUSTED quota"))
+            self.assertIn("429", msg)
+
+            msg_404 = sigma_engine.format_genai_error(
+                RuntimeError("404 NOT_FOUND model"), model_name="gemini-3.1-pro-preview"
+            )
+            self.assertIn("gemini-3.1-pro-preview", msg_404)
 
     def test_compute_yaml_diff(self) -> None:
         self.assertEqual(sigma_engine.compute_yaml_diff(GOOD_RULE_YAML, GOOD_RULE_YAML), "")

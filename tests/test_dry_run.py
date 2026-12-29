@@ -182,11 +182,14 @@ class TestDryRun(unittest.TestCase):
         self.assertIsNone(bad_ev)
         self.assertIn("Invalid `.evtx` header", bad_msg)
 
-        # Valid ElfFile header routes cleanly through parser backend and evaluates against Sigma rule
+        # Valid ElfFile header routes cleanly through parser backend (Windows wevtutil OR Linux python-evtx)
         fake_evtx = b"ElfFile\x00" + b"\x00" * 64
         parsed_sample, _ = dry_run.parse_windows_xml_events(WINDOWS_EVENT_XML)
         assert parsed_sample is not None
-        with patch("dry_run._parse_evtx_with_wevtutil", return_value=(parsed_sample, "Parsed 1 event(s) via wevtutil.")):
+        with (
+            patch("dry_run._parse_evtx_with_wevtutil", return_value=(parsed_sample, "Parsed 1 event(s) via wevtutil.")),
+            patch("dry_run._parse_evtx_with_python_evtx", return_value=(parsed_sample, "Parsed 1 event(s) via python-evtx.")),
+        ):
             events, msg = dry_run.parse_evtx_bytes(fake_evtx, max_events=50, event_ids=[3])
             self.assertIsNotNone(events)
             self.assertIn("1 event", msg)
