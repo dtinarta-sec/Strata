@@ -1,0 +1,48 @@
+# Minimalist, readable dark theme for Strata (no neon accents)
+[theme]
+base = "dark"
+primaryColor = "#2563EB"
+backgroundColor = "#141416"
+secondaryBackgroundColor = "#1E1E22"
+codeBackgroundColor = "#19191D"
+textColor = "#F4F4F5"
+codeTextColor = "#E4E4E7"
+linkColor = "#93C5FD"
+borderColor = "#2E2E34"
+showWidgetBorder = true
+showSidebarBorder = true
+baseRadius = "6px"
+buttonRadius = "6px"
+paddingTop = "1.25rem"
+paddingBottom = "2rem"
+font = "'Inter':https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap"
+codeFont = "'JetBrains Mono':https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&display=swap"
+baseFontSize = 14
+baseFontWeight = 400
+codeFontSize = "0.85rem"
+headingFontSizes = ["26px", "20px", "17px", "15px", "14px", "13px"]
+headingFontWeights = [600, 600, 600, 500, 500, 500]
+linkUnderline = false
+dataframeHeaderBackgroundColor = "#1E1E22"
+dataframeHeaderTextColor = "#F4F4F5"
+dataframeBorderColor = "#2E2E34"
+
+# Calm semantic status colors
+blueColor = "#60A5FA"
+greenColor = "#4ADE80"
+yellowColor = "#FBBF24"
+orangeColor = "#FB923C"
+redColor = "#F87171"
+grayColor = "#A1A1AA"
+
+[theme.sidebar]
+backgroundColor = "#0F0F11"
+secondaryBackgroundColor = "#1A1A1E"
+codeBackgroundColor = "#1A1A1E"
+textColor = "#F4F4F5"
+codeTextColor = "#E4E4E7"
+borderColor = "#27272A"
+primaryColor = "#2563EB"
+linkColor = "#93C5FD"
+paddingTop = "1rem"
+paddingBottom = "1.5rem"

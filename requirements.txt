@@ -1,0 +1,30 @@
+# UI Framework & Data
+streamlit>=1.68.0
+pandas>=2.0.0
+
+# Google Vertex AI & Structured Outputs
+google-genai>=3.8.0
+pydantic>=2.14.4
+python-dotenv>=1.2.4
+PyYAML>=6.0.4
+
+# CTI Ingestion & Threat Intel APIs (URL, PDF, VirusTotal, Abuse.ch, CISA KEV)
+trafilatura>=2.4.0
+pymupdf>=1.28.2
+requests>=2.34.0
+PySocks>=1.7.1
+
+# Sigma Schema Validation, Local AST Dry-Run (.evtx + JSON/XML) & SIEM Backends
+sigma-cli>=4.1.2
+pySigma>=2.4.0
+pySigma-backend-elasticsearch>=2.2.0
+pysigma-backend-splunk>=3.1.0
+pysigma-pipeline-sysmon>=3.0.0
+pysigma-pipeline-windows>=3.0.0
+python-evtx>=0.8.1
+
+# Optional extra SIEM backends (install as needed; auto-discovered by Strata):
+# pySigma-backend-kusto>=2.0.0       # Microsoft Sentinel (KQL)
+# pySigma-backend-secops>=1.0.0      # Google SecOps (YARA-L)
+# pySigma-backend-crowdstrike>=1.0.0 # CrowdStrike LogScale (CQL)
+# pytest>=8.0.0                      # Optional test runner (stdlib unittest works out of the box)

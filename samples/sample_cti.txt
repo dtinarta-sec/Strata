@@ -1,0 +1,3 @@
+﻿During initial access, the victim opened a malicious ISO file containing a shortcut (.lnk) that executed cmd.exe. 
+The command prompt spawned rundll32.exe to load a malicious DLL from C:\Users\Public\update.dll using the export function DllRegisterServer. 
+Shortly after, the malware queried domain controllers using nltest.exe /dclist: and dumped LSASS process memory using comsvcs.dll via rundll32.exe into C:\Windows\Temp\debug.dmp.
