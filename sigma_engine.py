@@ -1370,3 +1370,275 @@ def list_saved_packages(output_root: Path = OUTPUT_ROOT) -> list[tuple[Path, Det
 def delete_saved_package(folder: Path) -> None:
     """Remove a saved campaign directory from disk."""
     shutil.rmtree(folder, ignore_errors=True)
+
+
+# Authoritative Sigma logsource -> required telemetry channels, Event IDs & audit prerequisites
+_TELEMETRY_CATALOG: dict[tuple[str, str], dict[str, str]] = {
+    ("windows", "process_creation"): {
+        "telemetry": "Sysmon Event ID 1 or Windows Security 4688",
+        "prerequisite": "Enable Sysmon ProcessCreate (or GPO Audit Process Creation + Include command line in 4688).",
+    },
+    ("windows", "network_connection"): {
+        "telemetry": "Sysmon Event ID 3 or Windows Security 5156 (WFP)",
+        "prerequisite": "Enable Sysmon NetworkConnect logging or Audit Filtering Platform Connection.",
+    },
+    ("windows", "dns_query"): {
+        "telemetry": "Sysmon Event ID 22 or DNS Client Operational 3008",
+        "prerequisite": "Enable Sysmon DnsQuery (Sysmon v10+) or Windows DNS Client logging.",
+    },
+    ("windows", "file_event"): {
+        "telemetry": "Sysmon Event ID 11",
+        "prerequisite": "Enable Sysmon FileCreate rules for sensitive and staging directories.",
+    },
+    ("windows", "file_change"): {
+        "telemetry": "Sysmon Event ID 2 / 11",
+        "prerequisite": "Enable Sysmon FileCreate / FileCreateTime monitoring.",
+    },
+    ("windows", "file_delete"): {
+        "telemetry": "Sysmon Event ID 23 / 26",
+        "prerequisite": "Enable Sysmon FileDelete / FileDeleteDetected logging.",
+    },
+    ("windows", "file_access"): {
+        "telemetry": "Windows Security 4663 / Sysmon",
+        "prerequisite": "Enable Audit File System + SACL on monitored directories.",
+    },
+    ("windows", "registry_set"): {
+        "telemetry": "Sysmon Event ID 13 or Security 4657",
+        "prerequisite": "Enable Sysmon RegistryEvent (Value Set) or Audit Registry.",
+    },
+    ("windows", "registry_add"): {
+        "telemetry": "Sysmon Event ID 12 or Security 4657",
+        "prerequisite": "Enable Sysmon RegistryEvent (Object create/delete).",
+    },
+    ("windows", "registry_event"): {
+        "telemetry": "Sysmon Event ID 12 / 13 / 14 or Security 4657",
+        "prerequisite": "Enable Sysmon RegistryEvent monitoring for persistence and policy keys.",
+    },
+    ("windows", "image_load"): {
+        "telemetry": "Sysmon Event ID 7",
+        "prerequisite": "Enable scoped Sysmon ImageLoad rules (filter noisy OS paths).",
+    },
+    ("windows", "driver_load"): {
+        "telemetry": "Sysmon Event ID 6 or System 7045",
+        "prerequisite": "Enable Sysmon DriverLoad (with signature status) or System Service Control Manager logs.",
+    },
+    ("windows", "create_remote_thread"): {
+        "telemetry": "Sysmon Event ID 8",
+        "prerequisite": "Enable Sysmon CreateRemoteThread monitoring.",
+    },
+    ("windows", "process_access"): {
+        "telemetry": "Sysmon Event ID 10",
+        "prerequisite": "Enable scoped Sysmon ProcessAccess (especially targeting lsass.exe).",
+    },
+    ("windows", "pipe_created"): {
+        "telemetry": "Sysmon Event ID 17 / 18",
+        "prerequisite": "Enable Sysmon PipeEvent (Pipe Created / Connected).",
+    },
+    ("windows", "wmi_event"): {
+        "telemetry": "Sysmon Event ID 19 / 20 / 21 or WMI-Activity 5861",
+        "prerequisite": "Enable Sysmon WmiEvent logging or Microsoft-Windows-WMI-Activity/Operational.",
+    },
+    ("windows", "ps_script"): {
+        "telemetry": "PowerShell Operational Event ID 4104",
+        "prerequisite": "Enable GPO Turn on PowerShell Script Block Logging.",
+    },
+    ("windows", "ps_module"): {
+        "telemetry": "PowerShell Operational Event ID 4103",
+        "prerequisite": "Enable GPO Turn on PowerShell Module Logging.",
+    },
+    ("windows", "ps_classic_start"): {
+        "telemetry": "Windows PowerShell Event ID 400 / 800",
+        "prerequisite": "Collect classic Windows PowerShell event log channel.",
+    },
+    ("windows", "powershell"): {
+        "telemetry": "PowerShell Operational 4103 / 4104",
+        "prerequisite": "Enable Script Block Logging and Module Logging via GPO.",
+    },
+    ("windows", "security"): {
+        "telemetry": "Windows Security Event Log",
+        "prerequisite": "Forward Windows Security channel with Advanced Audit Policies enabled.",
+    },
+    ("windows", "system"): {
+        "telemetry": "Windows System Event Log (e.g. 7045, 7036)",
+        "prerequisite": "Forward Windows System channel (Service Control Manager events).",
+    },
+    ("windows", "windefend"): {
+        "telemetry": "Windows Defender Operational (1116, 1117, 5001, 5007)",
+        "prerequisite": "Forward Microsoft-Windows-Windows Defender/Operational channel.",
+    },
+    ("windows", "taskscheduler"): {
+        "telemetry": "TaskScheduler Operational (106, 140, 141, 200) or Security 4698",
+        "prerequisite": "Enable Microsoft-Windows-TaskScheduler/Operational and Audit Other Object Access Events.",
+    },
+    ("windows", "firewall_as"): {
+        "telemetry": "Windows Firewall Advanced Security (2004, 2005, 2006)",
+        "prerequisite": "Forward Microsoft-Windows-Windows Firewall With Advanced Security/Firewall.",
+    },
+    ("linux", "process_creation"): {
+        "telemetry": "Linux auditd (SYSCALL execve) or Sysmon for Linux (Event ID 1)",
+        "prerequisite": "Configure auditd execve rules or deploy SysmonForLinux.",
+    },
+    ("linux", "auditd"): {
+        "telemetry": "Linux auditd",
+        "prerequisite": "Enable auditd daemon and forward /var/log/audit/audit.log to SIEM.",
+    },
+    ("linux", "network_connection"): {
+        "telemetry": "Sysmon for Linux (Event ID 3) or auditd connect",
+        "prerequisite": "Enable SysmonForLinux NetworkConnect or socket syscall auditing.",
+    },
+    ("aws", "cloudtrail"): {
+        "telemetry": "AWS CloudTrail",
+        "prerequisite": "Enable multi-region CloudTrail management (and S3/Lambda data) events.",
+    },
+    ("azure", "auditlogs"): {
+        "telemetry": "Microsoft Entra ID / Azure AuditLogs",
+        "prerequisite": "Stream Entra ID AuditLogs and SignInLogs to your SIEM.",
+    },
+    ("m365", "audit"): {
+        "telemetry": "Microsoft 365 Unified Audit Log",
+        "prerequisite": "Enable Purview Unified Audit Logging and ingest into SIEM.",
+    },
+    ("okta", "okta"): {
+        "telemetry": "Okta System Log",
+        "prerequisite": "Configure Okta System Log API collector.",
+    },
+    ("", "proxy"): {
+        "telemetry": "HTTP/HTTPS Web Proxy Logs",
+        "prerequisite": "Ingest proxy access logs (URL, user-agent, status, bytes, dest host).",
+    },
+    ("", "webserver"): {
+        "telemetry": "Web Server Access / Error Logs (IIS, Apache, Nginx)",
+        "prerequisite": "Forward HTTP request URI, method, status, client IP, and user-agent fields.",
+    },
+    ("", "firewall"): {
+        "telemetry": "Perimeter / Network Firewall Logs",
+        "prerequisite": "Ingest allowed/denied connection logs with src/dst IP, port, and protocol.",
+    },
+    ("", "dns"): {
+        "telemetry": "DNS Resolver / Recursive Query Logs",
+        "prerequisite": "Collect DNS query name, query type, client IP, and response code.",
+    },
+}
+
+
+def _extract_explicit_event_ids(obj: Any, found: set[int]) -> None:
+    """Recursively harvest explicit EventID integer values referenced inside a Sigma detection block."""
+    if isinstance(obj, dict):
+        for k, v in obj.items():
+            k_base = str(k).split("|")[0].strip().lower()
+            if k_base in {"eventid", "event_id", "event.code", "winlog.event_id"}:
+                vals = v if isinstance(v, list) else [v]
+                for item in vals:
+                    if isinstance(item, int):
+                        found.add(item)
+                    elif isinstance(item, str) and item.strip().isdigit():
+                        found.add(int(item.strip()))
+            else:
+                _extract_explicit_event_ids(v, found)
+    elif isinstance(obj, list):
+        for item in obj:
+            _extract_explicit_event_ids(item, found)
+
+
+def analyze_telemetry_readiness(entries: list[dict[str, Any]]) -> dict[str, Any]:
+    """Summarize required SIEM logsources, Event IDs, and audit prerequisites across a set of Sigma rules."""
+    groups: dict[tuple[str, str], dict[str, Any]] = {}
+    all_event_ids: set[int] = set()
+    sysmon_needed = False
+
+    for entry in entries:
+        yaml_text = str(entry.get("sigma_rule_yaml") or "")
+        title = str(entry.get("title") or entry.get("rule_slug") or "Untitled Rule")
+        status = str(entry.get("status") or "Pack")
+        try:
+            parsed = yaml.safe_load(yaml_text)
+            if not isinstance(parsed, dict):
+                parsed = {}
+        except Exception:
+            parsed = {}
+
+        ls = parsed.get("logsource") or {}
+        if not isinstance(ls, dict):
+            ls = {}
+        product = str(ls.get("product") or "").strip().lower()
+        cat_or_svc = str(ls.get("category") or ls.get("service") or "generic").strip().lower()
+
+        rule_eids: set[int] = set()
+        _extract_explicit_event_ids(parsed.get("detection"), rule_eids)
+        all_event_ids.update(rule_eids)
+
+        key = (product or "any", cat_or_svc)
+        rec = groups.get(key)
+        if rec is None:
+            catalog_hit = (
+                _TELEMETRY_CATALOG.get((product, cat_or_svc))
+                or _TELEMETRY_CATALOG.get(("", cat_or_svc))
+                or {
+                    "telemetry": f"{(product or 'Generic').title()} · {cat_or_svc}",
+                    "prerequisite": f"Ensure `{product or 'target'}` `{cat_or_svc}` telemetry is ingested and field-mapped in your SIEM.",
+                }
+            )
+            if "sysmon" in catalog_hit["telemetry"].lower():
+                sysmon_needed = True
+            rec = {
+                "product": product or "any",
+                "source_type": cat_or_svc,
+                "Logsource": f"{product or 'any'} / {cat_or_svc}",
+                "Required Telemetry": catalog_hit["telemetry"],
+                "Enablement / Audit Prerequisite": catalog_hit["prerequisite"],
+                "explicit_event_ids": set(),
+                "rule_titles": [],
+                "prod_count": 0,
+            }
+            groups[key] = rec
+
+        rec["explicit_event_ids"].update(rule_eids)
+        rec["rule_titles"].append(title)
+        if status.lower() == "production":
+            rec["prod_count"] += 1
+
+    rows: list[dict[str, Any]] = []
+    for rec in sorted(groups.values(), key=lambda r: (-len(r["rule_titles"]), r["Logsource"])):
+        eids_sorted = sorted(rec["explicit_event_ids"])
+        eid_str = ", ".join(str(e) for e in eids_sorted) if eids_sorted else "Mapped via pipeline"
+        rows.append(
+            {
+                "Logsource": rec["Logsource"],
+                "Required Telemetry": rec["Required Telemetry"],
+                "Explicit Event IDs": eid_str,
+                "Rules": len(rec["rule_titles"]),
+                "Production": rec["prod_count"],
+                "Enablement / Audit Prerequisite": rec["Enablement / Audit Prerequisite"],
+                "rule_titles": rec["rule_titles"],
+            }
+        )
+
+    return {
+        "total_rules": len(entries),
+        "unique_logsources": len(rows),
+        "explicit_event_ids": sorted(all_event_ids),
+        "sysmon_recommended": sysmon_needed,
+        "rows": rows,
+    }
+
+
+def format_telemetry_readiness_markdown(readiness: dict[str, Any], scope_label: str) -> str:
+    """Format the telemetry readiness checklist as a clean Markdown deployment checklist."""
+    lines = [
+        f"# Strata Telemetry Readiness Checklist — {scope_label}",
+        "",
+        f"- **Rules analyzed:** {readiness['total_rules']}",
+        f"- **Unique logsources required:** {readiness['unique_logsources']}",
+        f"- **Sysmon recommended:** {'Yes' if readiness['sysmon_recommended'] else 'No'}",
+        f"- **Explicit Event IDs referenced:** "
+        + (", ".join(str(e) for e in readiness["explicit_event_ids"]) or "None (mapped via pipeline)"),
+        "",
+        "| Ready | Logsource | Required Telemetry | Explicit Event IDs | Rules | Enablement / Audit Prerequisite |",
+        "| --- | --- | --- | --- | --- | --- |",
+    ]
+    for row in readiness["rows"]:
+        lines.append(
+            f"| [ ] | `{row['Logsource']}` | {row['Required Telemetry']} | "
+            f"{row['Explicit Event IDs']} | {row['Rules']} | {row['Enablement / Audit Prerequisite']} |"
+        )
+    return "\n".join(lines) + "\n"

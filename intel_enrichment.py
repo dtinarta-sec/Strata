@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 
 import requests
+import yaml
 from dotenv import load_dotenv
 
 load_dotenv()
@@ -27,6 +28,25 @@ URLHAUS_URL = "https://urlhaus-api.abuse.ch/api/v1/url/"
 SIGMAHQ_TREE_URL = "https://api.github.com/repos/SigmaHQ/sigma/git/trees/master?recursive=1"
 SIGMAHQ_GITHUB_BLOB_BASE = "https://github.com/SigmaHQ/sigma/blob/master/"
 SIGMAHQ_RAW_BASE = "https://raw.githubusercontent.com/SigmaHQ/sigma/master/"
+ATOMIC_RAW_BASE = "https://raw.githubusercontent.com/redcanaryco/atomic-red-team/master/atomics/"
+ATOMIC_GITHUB_BASE = "https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/"
+
+# Reverse ATT&CK v20.1 -> Atomic Red Team folder IDs (for techniques renamed in v20.1)
+_ATOMIC_LEGACY_FALLBACK: dict[str, str] = {
+    "T1685": "T1562.001",
+    "T1685.001": "T1562.002",
+    "T1685.002": "T1562.008",
+    "T1685.004": "T1562.012",
+    "T1685.005": "T1070.001",
+    "T1685.006": "T1070.002",
+    "T1686": "T1562.004",
+    "T1686.001": "T1562.007",
+    "T1688": "T1562.009",
+    "T1689": "T1562.010",
+    "T1690": "T1562.003",
+}
+
+IOC_HUNT_FORMATS: list[str] = ["lucene", "esql", "splunk", "kql"]
 
 _SIGMAHQ_STOPWORDS = {
     "win", "windows", "linux", "macos", "proc", "process", "creation", "file", "event",
@@ -978,3 +998,286 @@ def fetch_sigmahq_rule_yaml(raw_url: str, cache_root: Path = CACHE_ROOT) -> tupl
         return text, "OK"
     except Exception as exc:
         return None, f"Failed to fetch SigmaHQ rule YAML: {exc}"
+
+
+def _quote_vals(values: list[str], quote: str = '"') -> str:
+    escaped = [v.replace("\\", "\\\\").replace(quote, f"\\{quote}") for v in values]
+    return ", ".join(f"{quote}{v}{quote}" for v in escaped)
+
+
+def _lucene_or_group(values: list[str]) -> str:
+    escaped = [v.replace("\\", "\\\\").replace('"', '\\"') for v in values]
+    return " OR ".join(f'"{v}"' for v in escaped)
+
+
+def extract_iocs_from_enriched_list(enriched_iocs: list[dict[str, Any]]) -> dict[str, list[str]]:
+    """Group persisted pack `enriched_iocs` rows into the standard IOC bucket dictionary."""
+    buckets: dict[str, list[str]] = {"sha256": [], "sha1": [], "md5": [], "ipv4": [], "domains": [], "urls": []}
+    for row in enriched_iocs or []:
+        ind = str(row.get("indicator") or "").strip()
+        kind = str(row.get("ioc_type") or classify_indicator(ind)).lower()
+        if not ind:
+            continue
+        if kind == "sha256" and ind not in buckets["sha256"]:
+            buckets["sha256"].append(ind)
+        elif kind == "sha1" and ind not in buckets["sha1"]:
+            buckets["sha1"].append(ind)
+        elif kind == "md5" and ind not in buckets["md5"]:
+            buckets["md5"].append(ind)
+        elif kind == "ipv4" and ind not in buckets["ipv4"]:
+            buckets["ipv4"].append(ind)
+        elif kind == "domain" and ind not in buckets["domains"]:
+            buckets["domains"].append(ind)
+        elif kind == "url" and ind not in buckets["urls"]:
+            buckets["urls"].append(ind)
+    return buckets
+
+
+def generate_ioc_hunt_queries(
+    iocs: dict[str, list[str]],
+    siem_format: str = "lucene",
+    max_per_type: int = 50,
+) -> dict[str, str]:
+    """Deterministically generate ready-to-run SIEM IOC hunting queries (zero AI cost).
+
+    Supports `lucene` (Elastic ECS), `esql` (Elastic ES|QL), `splunk` (Splunk SPL), and `kql` (Sentinel / MDE KQL).
+    Returns a dict mapping category labels (`File Hashes`, `IPv4 Addresses`, `Domains / DNS`, `URLs`, `Combined Hunt`)
+    to query strings (only non-empty categories are included).
+    """
+    fmt = (siem_format or "lucene").strip().lower()
+    if fmt not in IOC_HUNT_FORMATS:
+        fmt = "lucene"
+
+    sha256 = list(dict.fromkeys(iocs.get("sha256") or []))[:max_per_type]
+    sha1 = list(dict.fromkeys(iocs.get("sha1") or []))[:max_per_type]
+    md5 = list(dict.fromkeys(iocs.get("md5") or []))[:max_per_type]
+    ipv4 = list(dict.fromkeys(iocs.get("ipv4") or []))[:max_per_type]
+    domains = list(dict.fromkeys(iocs.get("domains") or []))[:max_per_type]
+    urls = list(dict.fromkeys(iocs.get("urls") or []))[:max_per_type]
+
+    queries: dict[str, str] = {}
+    combined_clauses: list[str] = []
+
+    if fmt == "lucene":
+        hash_parts: list[str] = []
+        if sha256:
+            g = _lucene_or_group(sha256)
+            hash_parts.append(f"(file.hash.sha256:({g}) OR process.hash.sha256:({g}))")
+        if sha1:
+            g = _lucene_or_group(sha1)
+            hash_parts.append(f"(file.hash.sha1:({g}) OR process.hash.sha1:({g}))")
+        if md5:
+            g = _lucene_or_group(md5)
+            hash_parts.append(f"(file.hash.md5:({g}) OR process.hash.md5:({g}))")
+        if hash_parts:
+            q = " OR ".join(hash_parts)
+            queries["File Hashes"] = q
+            combined_clauses.append(f"({q})")
+        if ipv4:
+            g = _lucene_or_group(ipv4)
+            q = f"destination.ip:({g}) OR source.ip:({g})"
+            queries["IPv4 Addresses"] = q
+            combined_clauses.append(f"({q})")
+        if domains:
+            g = _lucene_or_group(domains)
+            q = f"dns.question.name:({g}) OR destination.domain:({g}) OR url.domain:({g})"
+            queries["Domains / DNS"] = q
+            combined_clauses.append(f"({q})")
+        if urls:
+            g = _lucene_or_group(urls)
+            q = f"url.original:({g}) OR url.full:({g})"
+            queries["URLs"] = q
+            combined_clauses.append(f"({q})")
+        if combined_clauses:
+            queries["Combined Hunt"] = " OR\n".join(combined_clauses)
+
+    elif fmt == "esql":
+        hash_parts = []
+        if sha256:
+            v = _quote_vals(sha256)
+            hash_parts.append(f"(file.hash.sha256 IN ({v}) OR process.hash.sha256 IN ({v}))")
+        if sha1:
+            v = _quote_vals(sha1)
+            hash_parts.append(f"(file.hash.sha1 IN ({v}) OR process.hash.sha1 IN ({v}))")
+        if md5:
+            v = _quote_vals(md5)
+            hash_parts.append(f"(file.hash.md5 IN ({v}) OR process.hash.md5 IN ({v}))")
+        if hash_parts:
+            clause = " OR ".join(hash_parts)
+            queries["File Hashes"] = f"FROM logs-*\n| WHERE {clause}\n| LIMIT 200"
+            combined_clauses.append(f"({clause})")
+        if ipv4:
+            v = _quote_vals(ipv4)
+            clause = f"destination.ip IN ({v}) OR source.ip IN ({v})"
+            queries["IPv4 Addresses"] = f"FROM logs-*\n| WHERE {clause}\n| LIMIT 200"
+            combined_clauses.append(f"({clause})")
+        if domains:
+            v = _quote_vals(domains)
+            clause = f"dns.question.name IN ({v}) OR destination.domain IN ({v}) OR url.domain IN ({v})"
+            queries["Domains / DNS"] = f"FROM logs-*\n| WHERE {clause}\n| LIMIT 200"
+            combined_clauses.append(f"({clause})")
+        if urls:
+            v = _quote_vals(urls)
+            clause = f"url.original IN ({v}) OR url.full IN ({v})"
+            queries["URLs"] = f"FROM logs-*\n| WHERE {clause}\n| LIMIT 200"
+            combined_clauses.append(f"({clause})")
+        if combined_clauses:
+            queries["Combined Hunt"] = "FROM logs-*\n| WHERE " + "\n   OR ".join(combined_clauses) + "\n| LIMIT 200"
+
+    elif fmt == "splunk":
+        hash_parts = []
+        if sha256:
+            v = _quote_vals(sha256)
+            hash_parts.append(f"(sha256 IN ({v}) OR SHA256 IN ({v}))")
+        if sha1:
+            v = _quote_vals(sha1)
+            hash_parts.append(f"(sha1 IN ({v}) OR SHA1 IN ({v}))")
+        if md5:
+            v = _quote_vals(md5)
+            hash_parts.append(f"(md5 IN ({v}) OR MD5 IN ({v}))")
+        if hash_parts:
+            clause = " OR ".join(hash_parts)
+            queries["File Hashes"] = f"index=* ({clause})"
+            combined_clauses.append(f"({clause})")
+        if ipv4:
+            v = _quote_vals(ipv4)
+            clause = f"dest_ip IN ({v}) OR DestinationIp IN ({v}) OR src_ip IN ({v})"
+            queries["IPv4 Addresses"] = f"index=* ({clause})"
+            combined_clauses.append(f"({clause})")
+        if domains:
+            v = _quote_vals(domains)
+            clause = f"query IN ({v}) OR QueryName IN ({v}) OR dest_host IN ({v})"
+            queries["Domains / DNS"] = f"index=* ({clause})"
+            combined_clauses.append(f"({clause})")
+        if urls:
+            v = _quote_vals(urls)
+            clause = f"url IN ({v}) OR uri IN ({v})"
+            queries["URLs"] = f"index=* ({clause})"
+            combined_clauses.append(f"({clause})")
+        if combined_clauses:
+            queries["Combined Hunt"] = "index=* (\n  " + "\n  OR ".join(combined_clauses) + "\n)"
+
+    elif fmt == "kql":
+        hash_parts = []
+        if sha256:
+            hash_parts.append(f"SHA256 in~ ({_quote_vals(sha256)})")
+        if sha1:
+            hash_parts.append(f"SHA1 in~ ({_quote_vals(sha1)})")
+        if md5:
+            hash_parts.append(f"MD5 in~ ({_quote_vals(md5)})")
+        if hash_parts:
+            clause = " or ".join(hash_parts)
+            queries["File Hashes"] = (
+                f"union DeviceProcessEvents, DeviceFileEvents, DeviceImageLoadEvents\n| where {clause}"
+            )
+            combined_clauses.append(f"// File Hashes\n{queries['File Hashes']}")
+        if ipv4:
+            v = _quote_vals(ipv4)
+            queries["IPv4 Addresses"] = f"DeviceNetworkEvents\n| where RemoteIP in ({v}) or LocalIP in ({v})"
+            combined_clauses.append(f"// IPv4 Addresses\n{queries['IPv4 Addresses']}")
+        if domains:
+            v = _quote_vals(domains)
+            queries["Domains / DNS"] = (
+                f"union DeviceNetworkEvents, DnsEvents\n| where RemoteUrl has_any ({v}) or Name in~ ({v})"
+            )
+            combined_clauses.append(f"// Domains / DNS\n{queries['Domains / DNS']}")
+        if urls:
+            v = _quote_vals(urls)
+            queries["URLs"] = f"DeviceNetworkEvents\n| where RemoteUrl in~ ({v})"
+            combined_clauses.append(f"// URLs\n{queries['URLs']}")
+        if combined_clauses:
+            queries["Combined Hunt"] = "\n\n".join(combined_clauses)
+
+    return queries
+
+
+def fetch_atomic_red_team_tests(
+    mitre_technique: str,
+    yaml_text: str = "",
+    limit: int = 8,
+    cache_root: Path = CACHE_ROOT,
+) -> tuple[list[dict[str, Any]], str]:
+    """Fetch official Atomic Red Team test metadata for a rule's ATT&CK technique (zero API key, 24h cache).
+
+    Strictly read-only metadata (test names, platforms, executor type, elevation requirement, description,
+    and GitHub documentation links) — never executes commands.
+    """
+    tech_id = ""
+    m = re.search(r"T\d{4}(?:\.\d{3})?", mitre_technique or "", flags=re.IGNORECASE)
+    if m:
+        tech_id = m.group(0).upper()
+    elif yaml_text:
+        m2 = re.search(r"attack\.(t\d{4}(?:\.\d{3})?)", yaml_text, flags=re.IGNORECASE)
+        if m2:
+            tech_id = m2.group(1).upper()
+
+    if not tech_id:
+        return [], "No MITRE ATT&CK technique ID (e.g. T1003.001) found on this rule."
+
+    candidates = [tech_id]
+    if tech_id in _ATOMIC_LEGACY_FALLBACK:
+        candidates.append(_ATOMIC_LEGACY_FALLBACK[tech_id])
+    if "." in tech_id:
+        parent_id = tech_id.split(".")[0]
+        if parent_id not in candidates:
+            candidates.append(parent_id)
+
+    cached = _read_cache("atomic_tests", tech_id, ttl_sec=DEFAULT_CACHE_TTL_SEC, cache_root=cache_root)
+    if isinstance(cached, dict) and isinstance(cached.get("tests"), list):
+        return cached["tests"][:limit], f"OK (cached · {cached.get('resolved_id', tech_id)})"
+
+    last_err = ""
+    for cand_id in candidates:
+        raw_url = f"{ATOMIC_RAW_BASE}{cand_id}/{cand_id}.yaml"
+        doc_url = f"{ATOMIC_GITHUB_BASE}{cand_id}/{cand_id}.md"
+        try:
+            resp = requests.get(raw_url, timeout=DEFAULT_TIMEOUT)
+            if resp.status_code == 404:
+                continue
+            resp.raise_for_status()
+            parsed = yaml.safe_load(resp.text)
+            if not isinstance(parsed, dict):
+                continue
+
+            raw_tests = parsed.get("atomic_tests") or []
+            display_name = str(parsed.get("display_name") or cand_id)
+            tests_out: list[dict[str, Any]] = []
+            for idx, item in enumerate(raw_tests, start=1):
+                if not isinstance(item, dict):
+                    continue
+                executor = item.get("executor") or {}
+                exec_name = str(executor.get("name") or "manual") if isinstance(executor, dict) else "manual"
+                elevated = bool(executor.get("elevation_required")) if isinstance(executor, dict) else False
+                platforms = [str(p) for p in (item.get("supported_platforms") or []) if p]
+                desc = re.sub(r"\s+", " ", str(item.get("description") or "").strip())
+                if len(desc) > 260:
+                    desc = desc[:257].rstrip() + "..."
+                tests_out.append(
+                    {
+                        "test_number": idx,
+                        "technique_id": cand_id,
+                        "technique_name": display_name,
+                        "name": str(item.get("name") or f"Atomic Test #{idx}"),
+                        "guid": str(item.get("auto_generated_guid") or ""),
+                        "platforms": platforms or ["unknown"],
+                        "executor": exec_name,
+                        "elevation_required": elevated,
+                        "description": desc,
+                        "github_url": doc_url,
+                        "yaml_url": f"{ATOMIC_GITHUB_BASE}{cand_id}/{cand_id}.yaml",
+                    }
+                )
+
+            _write_cache(
+                "atomic_tests",
+                tech_id,
+                {"resolved_id": cand_id, "tests": tests_out},
+                cache_root=cache_root,
+            )
+            return tests_out[:limit], f"OK ({cand_id})"
+        except Exception as exc:
+            last_err = str(exc)
+
+    if last_err:
+        return [], f"Failed to fetch Atomic Red Team catalog: {last_err}"
+    return [], f"No official Atomic Red Team YAML found for `{tech_id}`."

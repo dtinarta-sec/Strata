@@ -242,6 +242,35 @@ class TestSigmaEngine(unittest.TestCase):
         self.assertEqual(nav["versions"]["layer"], "4.5")
         self.assertEqual(nav["techniques"][0]["techniqueID"], "T1046")
 
+    def test_analyze_telemetry_readiness_and_markdown_export(self) -> None:
+        sec_rule = """title: Synthetic Security Log Check
+id: 66666666-7777-8888-9999-000000000000
+status: experimental
+logsource:
+    product: windows
+    service: security
+detection:
+    selection:
+        EventID:
+            - 4688
+            - 4698
+    condition: selection
+level: medium
+"""
+        entries = [
+            {"title": "Proc Rule", "sigma_rule_yaml": GOOD_RULE_YAML, "status": "Production"},
+            {"title": "Sec Rule", "sigma_rule_yaml": sec_rule, "status": "Draft"},
+        ]
+        readiness = sigma_engine.analyze_telemetry_readiness(entries)
+        self.assertEqual(readiness["total_rules"], 2)
+        self.assertEqual(readiness["unique_logsources"], 2)
+        self.assertTrue(readiness["sysmon_recommended"])
+        self.assertEqual(readiness["explicit_event_ids"], [4688, 4698])
+
+        md = sigma_engine.format_telemetry_readiness_markdown(readiness, "Rule library (All)")
+        self.assertIn("windows / process_creation", md)
+        self.assertIn("4688, 4698", md)
+
 
 if __name__ == "__main__":
     unittest.main()

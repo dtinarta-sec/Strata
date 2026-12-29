@@ -6,6 +6,7 @@ from pathlib import Path
 
 import streamlit as st
 
+import intel_enrichment
 import rule_library
 import sigma_engine
 
@@ -183,3 +184,50 @@ def render_siem_query_panel(
             with col:
                 st.caption(f"`{target}` · `{def_pipe}`")
                 st.code(q_text, language="text", wrap_lines=True)
+
+
+def render_ioc_hunt_query_panel(
+    iocs: dict[str, list[str]],
+    *,
+    key_prefix: str,
+    default_format: str = "lucene",
+) -> None:
+    """Render deterministic zero-AI-cost SIEM IOC hunting queries for extracted or saved IOCs."""
+    total_iocs = sum(len(iocs.get(k) or []) for k in ("sha256", "sha1", "md5", "ipv4", "domains", "urls"))
+    if total_iocs == 0:
+        return
+
+    with st.expander(f"IOC hunting queries ({total_iocs} indicator(s) · zero AI cost)", expanded=False):
+        fmt_default = default_format if default_format in intel_enrichment.IOC_HUNT_FORMATS else "lucene"
+        q_c1, q_c2 = st.columns([2.2, 1.4], vertical_alignment="bottom")
+        with q_c1:
+            chosen_fmt = st.segmented_control(
+                "SIEM hunt query format",
+                options=intel_enrichment.IOC_HUNT_FORMATS,
+                default=fmt_default,
+                key=f"ioc_hunt_fmt_{key_prefix}",
+            )
+            active_fmt = chosen_fmt or fmt_default
+
+        queries = intel_enrichment.generate_ioc_hunt_queries(iocs, siem_format=active_fmt)
+        if not queries:
+            st.caption("No huntable IOCs available.")
+            return
+
+        export_txt = "\n\n".join(f"=== {cat} ({active_fmt.upper()}) ===\n{q}" for cat, q in queries.items())
+        with q_c2:
+            st.download_button(
+                label=f"Download {active_fmt.upper()} queries (.txt)",
+                data=export_txt,
+                file_name=f"strata_ioc_hunt_{active_fmt}.txt",
+                mime="text/plain",
+                icon=":material/download:",
+                width="stretch",
+                key=f"ioc_hunt_dl_{key_prefix}_{active_fmt}",
+            )
+
+        tab_names = list(queries.keys())
+        tabs = st.tabs(tab_names)
+        for tab, cat in zip(tabs, tab_names):
+            with tab:
+                st.code(queries[cat], language="text", wrap_lines=True)

@@ -384,6 +384,59 @@ def render_sigmahq_overlap(idx: int, rule: sigma_engine.SigmaRuleItem) -> None:
 
 
 @st.fragment
+def render_atomic_red_team_ideas(idx: int, rule: sigma_engine.SigmaRuleItem) -> None:
+    """Fragment-isolated Atomic Red Team test idea lookup (zero API key, 24h cached, read-only metadata)."""
+    res_key = f"atomic_res_{idx}_{rule.rule_slug}"
+    err_key = f"atomic_err_{idx}_{rule.rule_slug}"
+    status_key = f"atomic_status_{idx}_{rule.rule_slug}"
+
+    st.space("small")
+    st.markdown("**Atomic Red Team test ideas**")
+    st.caption(
+        "Fetches official `redcanaryco/atomic-red-team` test descriptions & links for this ATT&CK technique "
+        "(cached 24h, no API key, read-only)."
+    )
+    if st.button(
+        "Load Atomic Red Team tests",
+        key=f"atomic_btn_{idx}_{rule.rule_slug}",
+        icon=":material/science:",
+    ):
+        with st.spinner("Fetching Atomic Red Team technique tests..."):
+            tests_list, status_msg = intel_enrichment.fetch_atomic_red_team_tests(
+                rule.mitre_technique, yaml_text=rule.sigma_rule_yaml, limit=6
+            )
+            if not tests_list:
+                st.session_state[err_key] = status_msg
+                st.session_state.pop(res_key, None)
+            else:
+                st.session_state[res_key] = tests_list
+                st.session_state[status_key] = status_msg
+                st.session_state.pop(err_key, None)
+
+    if err_key in st.session_state:
+        st.caption(st.session_state[err_key])
+    elif res_key in st.session_state:
+        tests_list = st.session_state[res_key]
+        tech_id = tests_list[0]["technique_id"]
+        st.caption(
+            f"Found {len(tests_list)} Atomic test(s) for `{tech_id}` — "
+            f"[Open full technique guide on GitHub]({tests_list[0]['github_url']})"
+        )
+        for t in tests_list:
+            with st.container(border=True):
+                st.markdown(f"**#{t['test_number']}. {t['name']}**")
+                with st.container(horizontal=True):
+                    for plat in t["platforms"][:3]:
+                        st.badge(plat, color="blue")
+                    st.badge(f"executor: {t['executor']}", color="gray")
+                    if t["elevation_required"]:
+                        st.badge("admin/root", color="orange")
+                if t["description"]:
+                    st.caption(t["description"])
+                st.markdown(f"[Docs]({t['github_url']}) · [Test YAML]({t['yaml_url']})")
+
+
+@st.fragment
 def render_library_dry_run_tester(
     rule: rule_library.LibraryRule,
     model_name: str | None = None,

@@ -10,6 +10,7 @@ import ingestion
 import intel_enrichment
 import sigma_engine
 from ui.dialogs import show_intel_modal
+from ui.shared import render_ioc_hunt_query_panel
 
 
 def render_analysis_view(active_model: str) -> None:
@@ -289,6 +290,12 @@ def render_analysis_view(active_model: str) -> None:
                     key="open_vt_modal_btn",
                 ):
                     show_intel_modal(target_ioc_val, target_ioc_kind)
+
+            render_ioc_hunt_query_panel(
+                extracted_iocs,
+                key_prefix="new_analysis",
+                default_format="lucene",
+            )
 
         # --- Compact Generation Controls (Rule Focus & Target Environment) ---
         opt_c1, opt_c2 = st.columns(2)

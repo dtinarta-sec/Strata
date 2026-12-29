@@ -13,7 +13,8 @@
 - **Threat Intelligence Enrichment & SigmaHQ Overlap** ([intel_enrichment.py](intel_enrichment.py)):
   - Auto-extracts and refangs CVEs, SHA-256/SHA-1/MD5 hashes, public IPv4s, domains, and URLs.
   - **CISA KEV** (free, no API key) & **SigmaHQ/sigma community overlap** (free, 24h local cache, inline YAML preview).
-  - **VirusTotal v3 & Abuse.ch** (`VT_API_KEY`, `ABUSECH_API_KEY`): VirusTotal-style modal (`Detection`, `Details`, `Behavior` + Abuse.ch MalwareBazaar/ThreatFox/URLhaus), quota-safe **Batch enrich**, and persisted **Intel & IOCs** tab saved in `package.json` and `.zip` packs.
+  - **VirusTotal v3 & Abuse.ch** (`VT_API_KEY`, `ABUSECH_API_KEY`): VirusTotal-style modal (`Detection`, `Details`, `Behavior` + Abuse.ch MalwareBazaar/ThreatFox/URLhaus), quota-safe **Batch enrich**, persisted **Intel & IOCs** tab, and zero-AI-cost **IOC Hunting Query Generator** (`Lucene`, `ES|QL`, `Splunk SPL`, `Sentinel KQL`).
+  - **Atomic Red Team Test Lookup** (no API key, 24h local cache): fetches read-only official `redcanaryco/atomic-red-team` test descriptions, platforms, executor info, and GitHub links per ATT&CK technique (with automatic ATT&CK v20.1 → Atomic ID fallback).
 - **Configurable Kill-Chain Generation, Self-Healing & Model Switching** ([sigma_engine.py](sigma_engine.py)):
   - Switch Vertex AI models live in the sidebar (`gemini-3.8-flash`, `gemini-3.1-pro-preview`, `gemini-2.5-pro`, or any custom GCP Model Garden ID).
   - Configure **Rule focus** (`Auto 3–5`, `Focused 1–2`, `Deep 5–8`) and **Target environment** (`Auto-detect`, `Windows`, `Linux`, `Cloud / SaaS`, `Network / Proxy`).
@@ -21,8 +22,9 @@
 - **Multi-SIEM Side-by-Side Query Preview (Zero API Cost)** ([sigma_engine.py](sigma_engine.py), [ui/shared.py](ui/shared.py)):
   - Auto-discovers installed `sigma-cli` targets (`lucene`, `splunk`, `esql`, `eql`, `splunk_spl2`, `elastalert`, plus any extra `pySigma-backend-*` plugins) and authoritatively filters compatible pipelines per target.
   - Compare compiled queries side-by-side across multiple SIEM targets simultaneously with wrapped lines and `@st.cache_data` caching.
-- **Built-in Interactive MITRE ATT&CK Coverage Heatmap** ([ui/attack_map_view.py](ui/attack_map_view.py)):
+- **Built-in Interactive MITRE ATT&CK Coverage Heatmap & Telemetry Readiness Checklist** ([ui/attack_map_view.py](ui/attack_map_view.py)):
   - Interactive Apache ECharts kill-chain tactic bar chart, Tactic × Technique coverage heatmap (with click-to-drilldown), blind-spot tactic gap badges, and Navigator v4.5 `.json` export scoped to **Rule library (Production)**, **Rule library (All)**, **All saved packs**, or **Combined**.
+  - **Telemetry readiness** tab summarizing required SIEM logsources, Sysmon/Windows Event IDs (including explicit `EventID` values parsed from rule YAML), audit policy prerequisites, and downloadable Markdown checklist.
 - **Local `pySigma` AST Dry-Run, Windows `.evtx` Upload & Regression QA** ([dry_run.py](dry_run.py), [ui/dry_run_widgets.py](ui/dry_run_widgets.py)):
   - Evaluates **JSON**, **JSONL**, **ECS-normalized logs**, **Windows Event Viewer XML**, and binary **Windows `.evtx` files** (native `wevtutil` on Windows + pure-Python `python-evtx` cross-platform fallback, with Event ID filtering and event caps) 100% offline—zero telemetry leaves your machine.
   - Save attack/benign events as regression fixtures; edits and tuning automatically re-verify fixtures and show unified **Before/After YAML diffs** with one-click **Undo**.

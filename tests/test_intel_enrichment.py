@@ -234,6 +234,74 @@ class TestIntelEnrichment(unittest.TestCase):
                 self.assertEqual(len(matches2), 1)
                 self.assertEqual(mock_get.call_count, 1)
 
+    def test_generate_ioc_hunt_queries_across_all_siem_formats(self) -> None:
+        iocs = {
+            "sha256": ["a" * 64],
+            "ipv4": ["45.33.32.156"],
+            "domains": ["cdn.example-test.org"],
+            "urls": ["https://cdn.example-test.org/stage"],
+        }
+        for fmt in intel_enrichment.IOC_HUNT_FORMATS:
+            queries = intel_enrichment.generate_ioc_hunt_queries(iocs, siem_format=fmt)
+            self.assertIn("File Hashes", queries)
+            self.assertIn("IPv4 Addresses", queries)
+            self.assertIn("Domains / DNS", queries)
+            self.assertIn("URLs", queries)
+            self.assertIn("Combined Hunt", queries)
+            self.assertIn("45.33.32.156", queries["IPv4 Addresses"])
+
+        # Enriched list converter groups indicators properly
+        grouped = intel_enrichment.extract_iocs_from_enriched_list(
+            [
+                {"indicator": "a" * 64, "ioc_type": "sha256"},
+                {"indicator": "45.33.32.156", "ioc_type": "ipv4"},
+            ]
+        )
+        self.assertEqual(grouped["sha256"], ["a" * 64])
+        self.assertEqual(grouped["ipv4"], ["45.33.32.156"])
+
+    def test_fetch_atomic_red_team_tests_with_v20_fallback_and_cache(self) -> None:
+        synthetic_atomic_yaml = (
+            "attack_technique: T1562.001\n"
+            "display_name: Impair Defenses Test\n"
+            "atomic_tests:\n"
+            "  - name: Synthetic Policy Check\n"
+            "    auto_generated_guid: 11111111-2222-3333-4444-555555555555\n"
+            "    description: Benign synthetic simulation metadata for unit test.\n"
+            "    supported_platforms:\n"
+            "      - windows\n"
+            "    executor:\n"
+            "      name: manual\n"
+            "      elevation_required: true\n"
+        )
+        resp_404 = MagicMock()
+        resp_404.status_code = 404
+        resp_200 = MagicMock()
+        resp_200.status_code = 200
+        resp_200.text = synthetic_atomic_yaml
+        resp_200.raise_for_status.return_value = None
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            cache_dir = Path(tmpdir)
+            with patch("intel_enrichment.requests.get", side_effect=[resp_404, resp_200]) as mock_get:
+                tests1, status1 = intel_enrichment.fetch_atomic_red_team_tests(
+                    "T1685 - Disable or Modify Tools", cache_root=cache_dir
+                )
+                self.assertEqual(len(tests1), 1)
+                self.assertEqual(tests1[0]["technique_id"], "T1562.001")
+                self.assertEqual(tests1[0]["name"], "Synthetic Policy Check")
+                self.assertTrue(tests1[0]["elevation_required"])
+                self.assertIn("T1562.001", status1)
+                self.assertEqual(mock_get.call_count, 2)
+
+                # Second call uses 24h cache without network call
+                tests2, status2 = intel_enrichment.fetch_atomic_red_team_tests(
+                    "T1685 - Disable or Modify Tools", cache_root=cache_dir
+                )
+                self.assertIn("cached", status2)
+                self.assertEqual(len(tests2), 1)
+                self.assertEqual(mock_get.call_count, 2)
+
 
 if __name__ == "__main__":
     unittest.main()

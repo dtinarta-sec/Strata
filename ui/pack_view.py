@@ -8,11 +8,17 @@ import dry_run
 import intel_enrichment
 import sigma_engine
 from ui.dialogs import show_intel_modal, show_save_to_library_dialog
-from ui.dry_run_widgets import render_campaign_dry_run, render_dry_run_tester, render_sigmahq_overlap
+from ui.dry_run_widgets import (
+    render_atomic_red_team_ideas,
+    render_campaign_dry_run,
+    render_dry_run_tester,
+    render_sigmahq_overlap,
+)
 from ui.shared import (
     cached_build_zip_bundle,
     cached_rule_quality,
     quality_badge_color,
+    render_ioc_hunt_query_panel,
     render_siem_query_panel,
     render_yaml_diff_panel,
 )
@@ -156,6 +162,7 @@ def render_detection_pack_view(
                         st.markdown(f"- {fp}")
 
                     render_sigmahq_overlap(idx, rule)
+                    render_atomic_red_team_ideas(idx, rule)
 
                 with col_right:
                     render_siem_query_panel(
@@ -397,6 +404,14 @@ def render_detection_pack_view(
                 ):
                     picked_ioc = pkg_iocs[pick_idx]
                     show_intel_modal(picked_ioc["indicator"], picked_ioc.get("ioc_type"))
+
+            pack_ioc_buckets = intel_enrichment.extract_iocs_from_enriched_list(pkg_iocs)
+            hunt_fmt = target_siem if target_siem in intel_enrichment.IOC_HUNT_FORMATS else "lucene"
+            render_ioc_hunt_query_panel(
+                pack_ioc_buckets,
+                key_prefix=f"pack_{pkg.campaign_slug}",
+                default_format=hunt_fmt,
+            )
 
         if not pkg_cves and not pkg_iocs:
             st.caption("No enriched CVEs or IOCs saved with this pack yet.")

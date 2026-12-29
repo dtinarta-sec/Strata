@@ -11,7 +11,11 @@ import dry_run
 import rule_library
 import sigma_engine
 from ui.dialogs import show_import_rule_dialog
-from ui.dry_run_widgets import render_library_dry_run_tester, render_sigmahq_overlap
+from ui.dry_run_widgets import (
+    render_atomic_red_team_ideas,
+    render_library_dry_run_tester,
+    render_sigmahq_overlap,
+)
 from ui.shared import (
     cached_convert_sigma_yaml,
     cached_rule_quality,
@@ -431,6 +435,7 @@ def render_rule_library_view(target_siem: str, pipeline: str, active_model: str)
                         st.markdown(f"- {fp}")
 
                 render_sigmahq_overlap(900 + sel_idx, library_rule_to_item(rule))
+                render_atomic_red_team_ideas(900 + sel_idx, library_rule_to_item(rule))
 
             with col_r:
                 render_siem_query_panel(

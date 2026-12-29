@@ -345,6 +345,11 @@ class TestAppUI(unittest.TestCase):
                 self.assertFalse(at.exception, f"ATT&CK map view failed: {at.exception}")
                 self.assertEqual(at.session_state["attack_map_selected_tech"], "T1046")
                 self.assertTrue(any("1 /" in m.value for m in at.metric))
+                # Telemetry readiness tab renders logsource checklist dataframe cleanly alongside heatmap
+                self.assertTrue(
+                    any("Required Telemetry" in list(df.value.columns) for df in at.dataframe),
+                    "Telemetry readiness checklist dataframe missing from ATT&CK map view",
+                )
 
 
 if __name__ == "__main__":
