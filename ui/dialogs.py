@@ -8,9 +8,40 @@ import streamlit as st
 
 import dry_run
 import intel_enrichment
+import projects
 import rule_library
 import sigma_engine
-from ui.shared import format_status_label, vt_verdict_color
+from ui.shared import format_status_label, rehydrate_package, vt_verdict_color
+
+
+@st.dialog("Create new project", width="small")
+def show_create_project_dialog() -> None:
+    """Create a new multi-source detection engineering project and open it straight to Sources."""
+    st.caption("Group multiple CTI reports, PDFs, notes, IOCs, and Sigma detections into one workspace.")
+    proj_name = st.text_input(
+        "Project name",
+        placeholder="e.g. Gentlemen Ransomware Hunt, CVE-2026-142748 Triage",
+        key="new_proj_name_input",
+    )
+    proj_desc = st.text_area(
+        "Short description (optional)",
+        height=80,
+        placeholder="Brief goal, threat actor, or sprint focus...",
+        key="new_proj_desc_input",
+    )
+    if st.button(
+        "Create project",
+        icon=":material/create_new_folder:",
+        type="primary",
+        width="stretch",
+        disabled=not proj_name.strip(),
+        key="confirm_create_proj_btn",
+    ):
+        created = projects.create_project(proj_name.strip(), proj_desc.strip())
+        st.session_state["last_pkg"] = created
+        st.session_state["_pending_view"] = "Projects"
+        st.session_state["_pending_project_tab"] = "1. Sources"
+        st.rerun()
 
 
 @st.dialog("Save rule to library", width="medium")
@@ -372,19 +403,48 @@ def show_intel_modal(indicator: str, ioc_type: str | None = None) -> None:
                             st.markdown("**Contacted IPs**")
                             st.code("\n".join(beh["ip_traffic"]), language="text")
 
-    # --- Append Enriched Intel to Analysis Editor ---
+    # --- Attach Enriched Intel to Active Project (or fallback) ---
     if vt.get("found") or abuse.get("found"):
+        active_pkg = rehydrate_package(st.session_state.get("last_pkg"))
         with st.container(horizontal=True, horizontal_alignment="right"):
-            if st.button(
-                "Append intel to report text",
-                icon=":material/add_notes:",
-                type="primary",
-                key=f"append_intel_btn_{indicator}",
-            ):
-                enrichment_block = intel_enrichment.format_enrichment_for_prompt(vt_data=vt, abuse_data=abuse)
-                st.session_state["_pending_cti_append"] = enrichment_block
-                st.session_state["_pending_view"] = "New analysis"
-                st.rerun()
+            if active_pkg is not None:
+                if st.button(
+                    "Save intel to active project",
+                    icon=":material/bookmark_added:",
+                    type="primary",
+                    key=f"append_intel_btn_{indicator}",
+                ):
+                    vt_score_str = (
+                        f"{vt.get('malicious', 0)}/{vt.get('total_engines', 0)}"
+                        if vt.get("found")
+                        else "Not found"
+                    )
+                    abuse_str = (
+                        f"{abuse.get('source', 'Abuse.ch')}: {abuse.get('signature', 'Listed')}"
+                        if abuse.get("found")
+                        else "—"
+                    )
+                    pe = vt.get("pe_info") or {}
+                    existing = {r.get("indicator"): r for r in (getattr(active_pkg, "enriched_iocs", []) or [])}
+                    existing[indicator] = {
+                        "indicator": indicator,
+                        "ioc_type": kind,
+                        "vt_score": vt_score_str,
+                        "vt_verdict": vt.get("verdict", "—") if vt.get("found") else "—",
+                        "abusech": abuse_str,
+                        "original_filename": pe.get("OriginalFileName", "—"),
+                        "vt_gui_url": vt.get("vt_gui_url", ""),
+                    }
+                    active_pkg.enriched_iocs = list(existing.values())
+                    active_pkg.include_intel_in_prompt = True
+                    sigma_engine.save_package_to_disk(active_pkg)
+                    st.session_state["last_pkg"] = active_pkg
+                    st.session_state["tune_notice"] = (
+                        f"Saved enrichment for `{indicator}` to **{projects.get_project_display_name(active_pkg)}**."
+                    )
+                    st.rerun()
+            else:
+                st.caption("Open a project to save this indicator directly into your project's Intel & IOCs tab.")
 
 
 @st.dialog("Quick IOC lookup", width="medium")

@@ -11,6 +11,7 @@ from unittest.mock import patch
 from streamlit.testing.v1 import AppTest
 
 import ingestion
+import projects
 import rule_library
 import sigma_engine
 
@@ -38,22 +39,20 @@ level: low
 
 
 class TestAppUI(unittest.TestCase):
-    def test_initial_render_and_sample_load(self) -> None:
+    def test_initial_render_projects_home_and_guide_navigation(self) -> None:
         at = AppTest.from_file(APP_PATH, default_timeout=15).run()
         self.assertFalse(at.exception, f"Initial render failed: {at.exception}")
+        self.assertEqual(at.session_state["active_view"], "Projects")
 
-        sample_btns = [b for b in at.button if "Load sample" in b.label]
-        self.assertEqual(len(sample_btns), 1)
-        sample_btns[0].click().run()
-        self.assertFalse(at.exception)
-        self.assertEqual(at.session_state["cti_text"], ingestion.SAMPLE_REPORT)
-
-        # Open the "How it works" guide view via the header Guide button
-        guide_btns = [b for b in at.button if b.label == "Guide"]
-        self.assertEqual(len(guide_btns), 1)
-        guide_btns[0].click().run()
+        # Open the "How it works" guide view via the sidebar button
+        at.button(key="nav_guide_btn").click().run()
         self.assertFalse(at.exception, f"Guide view failed: {at.exception}")
         self.assertEqual(at.session_state["active_view"], "How it works")
+
+        # Return cleanly to Projects Home
+        at.button(key="hdr_back_btn").click().run()
+        self.assertFalse(at.exception)
+        self.assertEqual(at.session_state["active_view"], "Projects")
 
     def test_pack_workspace_tabs_editor_and_dry_run_fragments(self) -> None:
         pkg = sigma_engine.DetectionPackage(
@@ -106,10 +105,10 @@ class TestAppUI(unittest.TestCase):
         self.assertFalse(at.exception, f"Campaign-wide dry-run failed: {at.exception}")
         self.assertEqual(len(at.dataframe), 2)
 
-    def test_generate_button_transitions_to_detection_pack_without_widget_error(self) -> None:
+    def test_generate_button_transitions_to_detections_and_smart_appends(self) -> None:
         mock_pkg = sigma_engine.DetectionPackage(
             campaign_slug="generated_transition_test",
-            campaign_summary="Verifies generating a pack transitions cleanly to Detection pack.",
+            campaign_summary="Verifies generating a pack transitions cleanly to Detections.",
             source_label="Mocked CTI",
             rules=[
                 sigma_engine.SigmaRuleItem(
@@ -126,27 +125,38 @@ class TestAppUI(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             tmp_root = Path(tmpdir)
             orig_save = sigma_engine.save_package_to_disk
+            proj = projects.create_project("Test Project Flow", output_root=tmp_root)
             with (
                 patch("sigma_engine.generate_kill_chain_package", return_value=(mock_pkg, "OK")) as mock_gen,
-                patch("sigma_engine.save_package_to_disk", side_effect=lambda p: orig_save(p, output_root=tmp_root)),
+                patch(
+                    "sigma_engine.save_package_to_disk",
+                    side_effect=lambda p, output_root=None: orig_save(p, output_root=tmp_root),
+                ),
             ):
-                at = AppTest.from_file(APP_PATH, default_timeout=15).run()
+                at = AppTest.from_file(APP_PATH, default_timeout=15)
+                at.session_state["last_pkg"] = proj
+                at.session_state["active_view"] = "Projects"
+                at.run()
+                self.assertFalse(at.exception)
+
                 at.selectbox(key="vertex_model_ctrl").select("gemini-3.1-pro-preview").run()
-                sample_btn = next(b for b in at.button if "Load sample" in b.label)
-                sample_btn.click().run()
+                at.button(key=f"proj_add_sample_btn_{proj.campaign_slug}").click().run()
+                self.assertFalse(at.exception)
+                self.assertEqual(len(at.session_state["last_pkg"].sources), 1)
+
                 at.selectbox(key="gen_rule_depth").select("Focused (1–2 high-signal)").run()
                 at.selectbox(key="gen_target_env").select("Windows").run()
-                gen_btn = next(b for b in at.button if "Generate detection pack" in b.label)
-                gen_btn.click().run()
+                at.button(key="proj_generate_btn").click().run()
                 self.assertFalse(at.exception, f"Generate click raised exception: {at.exception}")
-                self.assertEqual(at.session_state["active_view"], "Detection pack")
-                self.assertIsNotNone(at.session_state["last_pkg"])
+                self.assertEqual(at.session_state[f"proj_tab_{proj.campaign_slug}"], "3. Detections")
+                self.assertEqual(len(at.session_state["last_pkg"].rules), 1)
                 _, gen_kwargs = mock_gen.call_args
                 self.assertEqual(gen_kwargs["rule_depth"], "Focused (1–2 high-signal)")
                 self.assertEqual(gen_kwargs["target_env"], "Windows")
                 self.assertEqual(gen_kwargs["model_name"], "gemini-3.1-pro-preview")
+                self.assertIsNone(gen_kwargs["existing_rules"])
 
-    def test_virustotal_modal_and_append_enrichment_to_report(self) -> None:
+    def test_virustotal_modal_saves_enrichment_to_active_project(self) -> None:
         sample_hash = "a" * 64
         mock_vt = {
             "indicator": sample_hash,
@@ -180,22 +190,41 @@ class TestAppUI(unittest.TestCase):
             "cached": False,
             "error": None,
         }
-        with (
-            patch("intel_enrichment.lookup_virustotal", return_value=mock_vt),
-            patch("intel_enrichment.lookup_abusech", return_value=mock_abuse),
-        ):
-            at = AppTest.from_file(APP_PATH, default_timeout=15)
-            at.session_state["cti_text"] = f"Sample note with hash {sample_hash}"
-            at.run()
-            self.assertFalse(at.exception)
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp_root = Path(tmpdir)
+            orig_save = sigma_engine.save_package_to_disk
+            proj = projects.create_project("VT Intel Project", output_root=tmp_root)
+            projects.add_project_source(
+                proj,
+                title="Hash Report",
+                source_type="paste",
+                content=f"Sample note with hash {sample_hash}",
+                output_root=tmp_root,
+            )
+            with (
+                patch("intel_enrichment.lookup_virustotal", return_value=mock_vt),
+                patch("intel_enrichment.lookup_abusech", return_value=mock_abuse),
+                patch(
+                    "sigma_engine.save_package_to_disk",
+                    side_effect=lambda p, output_root=None: orig_save(p, output_root=tmp_root),
+                ),
+            ):
+                at = AppTest.from_file(APP_PATH, default_timeout=15)
+                at.session_state["last_pkg"] = proj
+                at.session_state["active_view"] = "Projects"
+                at.session_state[f"proj_tab_{proj.campaign_slug}"] = "2. Intel & IOCs"
+                at.run()
+                self.assertFalse(at.exception)
 
-            at.button(key="open_vt_modal_btn").click().run()
-            self.assertFalse(at.exception, f"Opening VT modal failed: {at.exception}")
+                at.button(key="open_vt_modal_btn").click().run()
+                self.assertFalse(at.exception, f"Opening VT modal failed: {at.exception}")
 
-            at.button(key=f"append_intel_btn_{sample_hash}").click().run()
-            self.assertFalse(at.exception, f"Appending VT intel failed: {at.exception}")
-            self.assertIn("Threat Intel Enrichment Context", at.session_state["cti_text"])
-            self.assertIn("diag_tool.exe --probe", at.session_state["cti_text"])
+                at.button(key=f"append_intel_btn_{sample_hash}").click().run()
+                self.assertFalse(at.exception, f"Saving VT intel to project failed: {at.exception}")
+                saved_iocs = at.session_state["last_pkg"].enriched_iocs
+                self.assertEqual(len(saved_iocs), 1)
+                self.assertEqual(saved_iocs[0]["indicator"], sample_hash)
+                self.assertEqual(saved_iocs[0]["original_filename"], "diag_tool.exe")
 
     def test_rule_library_view_filtering_and_bulk_tests(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -232,18 +261,33 @@ class TestAppUI(unittest.TestCase):
                 at = AppTest.from_file(APP_PATH, default_timeout=15)
                 at.session_state["active_view"] = "Rule library"
                 at.run()
-                self.assertFalse(at.exception, f"Rule library view failed: {at.exception}")
-                self.assertEqual(len(at.data_editor), 1)
-                self.assertIn("Select", list(at.data_editor[0].value.columns))
-                self.assertIn("Status", list(at.data_editor[0].value.columns))
-                # Custom tag autocomplete multiselect is pre-populated with previously saved tags
+                self.assertFalse(at.exception, f"Rule library catalog view failed: {at.exception}")
+                # Default Catalog browse view renders clickable rule rows (no data_editor yet)
+                self.assertEqual(len(at.data_editor), 0)
+
+                # Run local regression suite across catalog rules
+                at.button(key="lib_run_all_tests_btn").click().run()
+                self.assertFalse(at.exception, f"Bulk library test click failed: {at.exception}")
+                self.assertEqual(at.session_state["lib_bulk_test_res"]["passed"], 1)
+
+                # Click the rule title directly -> opens Rule Detail view without checkboxes
+                at.button(key=f"lib_open_title_{r1.library_id}").click().run()
+                self.assertFalse(at.exception, f"Clicking rule title failed: {at.exception}")
+                self.assertEqual(at.session_state["lib_open_rule_id"], r1.library_id)
                 meta_tags_widget = at.multiselect(key=f"lib_meta_tags_{r1.library_id}")
                 self.assertIn("windows", meta_tags_widget.options)
                 self.assertIn("lab", meta_tags_widget.options)
 
-                at.button(key="lib_run_all_tests_btn").click().run()
-                self.assertFalse(at.exception, f"Bulk library test click failed: {at.exception}")
-                self.assertEqual(at.session_state["lib_bulk_test_res"]["passed"], 1)
+                # Return to Catalog and flip "Edit table" switch -> reveals inline status & bulk data_editor
+                at.button(key="lib_back_to_catalog_btn").click().run()
+                self.assertFalse(at.exception, f"Back to library click failed: {at.exception}")
+                self.assertIsNone(at.session_state["lib_open_rule_id"])
+
+                at.toggle(key="lib_edit_table_mode").set_value(True).run()
+                self.assertFalse(at.exception, f"Edit table toggle failed: {at.exception}")
+                self.assertEqual(len(at.data_editor), 1)
+                self.assertIn("Select", list(at.data_editor[0].value.columns))
+                self.assertIn("Status", list(at.data_editor[0].value.columns))
 
     def test_stale_detection_package_rehydrates_without_attribute_error(self) -> None:
         base_pkg = sigma_engine.DetectionPackage(
@@ -350,6 +394,63 @@ class TestAppUI(unittest.TestCase):
                     any("Required Telemetry" in list(df.value.columns) for df in at.dataframe),
                     "Telemetry readiness checklist dataframe missing from ATT&CK map view",
                 )
+
+    def test_url_screenshot_discovery_and_transcription_adds_image_source(self) -> None:
+        fake_png = b"\x89PNG\r\n\x1a\n" + b"\x00" * 5000
+        sample_url = "https://research.example.com/advisory/case-42"
+        mock_candidates = [
+            {
+                "url": "https://research.example.com/img/proc_tree.png",
+                "alt": "Sysmon process tree",
+                "filename": "proc_tree.png",
+            }
+        ]
+        transcribed_md = (
+            "### Screenshot: Sysmon process tree\n"
+            "`diag_tool.exe --probe 198.51.100.77`\n"
+            "SHA256: " + ("b" * 64)
+        )
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp_root = Path(tmpdir)
+            orig_save = sigma_engine.save_package_to_disk
+            proj = projects.create_project("Screenshot Vision Project", output_root=tmp_root)
+            with (
+                patch("ingestion.extract_from_url", return_value=("Article prose summary.", "OK")),
+                patch("ingestion.extract_images_from_url", return_value=(mock_candidates, "OK")),
+                patch("ingestion.download_image_bytes", return_value=(fake_png, "image/png", "OK")),
+                patch("sigma_engine.transcribe_cti_images", return_value=(transcribed_md, "OK")) as mock_transcribe,
+                patch(
+                    "sigma_engine.save_package_to_disk",
+                    side_effect=lambda p, output_root=None: orig_save(p, output_root=tmp_root),
+                ),
+            ):
+                at = AppTest.from_file(APP_PATH, default_timeout=15)
+                at.session_state["last_pkg"] = proj
+                at.session_state["active_view"] = "Projects"
+                at.run()
+                self.assertFalse(at.exception, f"Initial project render failed: {at.exception}")
+
+                # Enter URL and click Fetch & add (default checkbox scans webpage images)
+                at.text_input(key=f"proj_url_in_{proj.campaign_slug}").set_value(sample_url).run()
+                at.button(key=f"proj_url_btn_{proj.campaign_slug}").click().run()
+                self.assertFalse(at.exception, f"URL fetch + image scan failed: {at.exception}")
+                self.assertEqual(len(at.session_state["last_pkg"].sources), 1)
+                self.assertEqual(at.session_state["last_pkg"].sources[0].source_type, "url")
+
+                # Check discovered thumbnail and transcribe via Gemini multimodal
+                at.checkbox(key=f"proj_url_img_chk_{proj.campaign_slug}_0").set_value(True).run()
+                at.button(key=f"proj_transcribe_url_imgs_{proj.campaign_slug}").click().run()
+                self.assertFalse(at.exception, f"Screenshot transcription click failed: {at.exception}")
+
+                mock_transcribe.assert_called_once()
+                sources = at.session_state["last_pkg"].sources
+                self.assertEqual(len(sources), 2)
+                self.assertEqual(sources[1].source_type, "image")
+                self.assertIn("diag_tool.exe --probe", sources[1].content)
+
+                # Verify transcribed IOCs automatically pool into the project Intel & IOCs hub
+                pooled = projects.pool_project_iocs(at.session_state["last_pkg"])
+                self.assertIn("b" * 64, pooled["buckets"]["sha256"])
 
 
 if __name__ == "__main__":

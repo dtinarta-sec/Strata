@@ -112,6 +112,9 @@ def rehydrate_package(raw_pkg: object) -> sigma_engine.DetectionPackage | None:
         and hasattr(raw_pkg, "enriched_cves")
         and hasattr(raw_pkg, "enriched_iocs")
         and hasattr(raw_pkg, "model_used")
+        and hasattr(raw_pkg, "sources")
+        and hasattr(raw_pkg, "project_name")
+        and hasattr(raw_pkg, "include_intel_in_prompt")
     ):
         return raw_pkg
     try:

@@ -212,7 +212,7 @@ def render_attack_map_view(target_siem: str, pipeline: str) -> None:
                             "orient": "horizontal",
                             "left": "center",
                             "bottom": 0,
-                            "inRange": {"color": ["#1e3a5f", "#2563eb", "#60a5fa"]},
+                            "inRange": {"color": ["#DBEAFE", "#3B82F6", "#1D4ED8"]},
                         },
                         "series": [
                             {

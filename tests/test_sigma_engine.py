@@ -8,7 +8,7 @@ import unittest
 import zipfile
 from io import BytesIO
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import sigma_engine
 
@@ -270,6 +270,37 @@ level: medium
         md = sigma_engine.format_telemetry_readiness_markdown(readiness, "Rule library (All)")
         self.assertIn("windows / process_creation", md)
         self.assertIn("4688, 4698", md)
+
+    def test_transcribe_cti_images_sends_multimodal_parts(self) -> None:
+        # Empty input validation returns cleanly without hitting Vertex AI
+        empty_txt, empty_msg = sigma_engine.transcribe_cti_images([])
+        self.assertIsNone(empty_txt)
+        self.assertIn("at least one", empty_msg.lower())
+
+        fake_client = MagicMock()
+        fake_resp = MagicMock()
+        fake_resp.text = "### Screenshot: terminal_shot.png\n`diag_tool.exe --scan-subnet 10.20.30.0/24`"
+        fake_client.models.generate_content.return_value = fake_resp
+
+        png_bytes = b"\x89PNG\r\n\x1a\n" + b"\x00" * 64
+        with patch("sigma_engine.get_genai_client", return_value=fake_client):
+            text, status = sigma_engine.transcribe_cti_images(
+                [("terminal_shot.png", png_bytes, "image/png")],
+                model_name="gemini-3.1-pro-preview",
+                context_hint="Synthetic report figure",
+            )
+
+        self.assertEqual(status, "OK")
+        self.assertIn("diag_tool.exe --scan-subnet", text or "")
+        fake_client.models.generate_content.assert_called_once()
+        _, call_kwargs = fake_client.models.generate_content.call_args
+        self.assertEqual(call_kwargs["model"], "gemini-3.1-pro-preview")
+        contents = call_kwargs["contents"]
+        # Contains system/instruction text, image label text, and binary Part
+        part_items = [c for c in contents if hasattr(c, "inline_data") and c.inline_data is not None]
+        self.assertEqual(len(part_items), 1)
+        self.assertEqual(part_items[0].inline_data.mime_type, "image/png")
+        self.assertEqual(part_items[0].inline_data.data, png_bytes)
 
 
 if __name__ == "__main__":

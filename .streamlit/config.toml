@@ -1,14 +1,14 @@
-# Minimalist, readable dark theme for Strata (no neon accents)
+# Crisp, minimalist professional light theme for Strata (editorial slate & cobalt)
 [theme]
-base = "dark"
-primaryColor = "#2563EB"
-backgroundColor = "#141416"
-secondaryBackgroundColor = "#1E1E22"
-codeBackgroundColor = "#19191D"
-textColor = "#F4F4F5"
-codeTextColor = "#E4E4E7"
-linkColor = "#93C5FD"
-borderColor = "#2E2E34"
+base = "light"
+primaryColor = "#1D4ED8"
+backgroundColor = "#FFFFFF"
+secondaryBackgroundColor = "#F8FAFC"
+codeBackgroundColor = "#F8FAFC"
+textColor = "#0F172A"
+codeTextColor = "#1E293B"
+linkColor = "#1D4ED8"
+borderColor = "#E2E8F0"
 showWidgetBorder = true
 showSidebarBorder = true
 baseRadius = "6px"
@@ -23,26 +23,26 @@ codeFontSize = "0.85rem"
 headingFontSizes = ["26px", "20px", "17px", "15px", "14px", "13px"]
 headingFontWeights = [600, 600, 600, 500, 500, 500]
 linkUnderline = false
-dataframeHeaderBackgroundColor = "#1E1E22"
-dataframeHeaderTextColor = "#F4F4F5"
-dataframeBorderColor = "#2E2E34"
+dataframeHeaderBackgroundColor = "#F1F5F9"
+dataframeHeaderTextColor = "#0F172A"
+dataframeBorderColor = "#E2E8F0"
 
-# Calm semantic status colors
-blueColor = "#60A5FA"
-greenColor = "#4ADE80"
-yellowColor = "#FBBF24"
-orangeColor = "#FB923C"
-redColor = "#F87171"
-grayColor = "#A1A1AA"
+# Refined light-mode semantic badge colors (high contrast on white)
+blueColor = "#2563EB"
+greenColor = "#16A34A"
+yellowColor = "#CA8A04"
+orangeColor = "#EA580C"
+redColor = "#DC2626"
+grayColor = "#64748B"
 
 [theme.sidebar]
-backgroundColor = "#0F0F11"
-secondaryBackgroundColor = "#1A1A1E"
-codeBackgroundColor = "#1A1A1E"
-textColor = "#F4F4F5"
-codeTextColor = "#E4E4E7"
-borderColor = "#27272A"
-primaryColor = "#2563EB"
-linkColor = "#93C5FD"
+backgroundColor = "#F8FAFC"
+secondaryBackgroundColor = "#FFFFFF"
+codeBackgroundColor = "#F1F5F9"
+textColor = "#0F172A"
+codeTextColor = "#1E293B"
+borderColor = "#E2E8F0"
+primaryColor = "#1D4ED8"
+linkColor = "#1D4ED8"
 paddingTop = "1rem"
 paddingBottom = "1.5rem"

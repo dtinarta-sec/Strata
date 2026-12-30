@@ -1,13 +1,12 @@
-"""Detection Pack workspace view: rule inspection, YAML diff + undo, tuning, dry-run, and saved intel."""
+"""Detection Pack rules workbench: clean rule inspector, diff/undo, tuning, dry-run, and campaign batch testing."""
 
 from __future__ import annotations
 
 import streamlit as st
 
 import dry_run
-import intel_enrichment
 import sigma_engine
-from ui.dialogs import show_intel_modal, show_save_to_library_dialog
+from ui.dialogs import show_save_to_library_dialog
 from ui.dry_run_widgets import (
     render_atomic_red_team_ideas,
     render_campaign_dry_run,
@@ -15,59 +14,35 @@ from ui.dry_run_widgets import (
     render_sigmahq_overlap,
 )
 from ui.shared import (
-    cached_build_zip_bundle,
     cached_rule_quality,
     quality_badge_color,
-    render_ioc_hunt_query_panel,
     render_siem_query_panel,
     render_yaml_diff_panel,
 )
 
 
-def render_detection_pack_view(
+def render_detections_section(
     pkg: sigma_engine.DetectionPackage,
     target_siem: str,
     pipeline: str,
     active_model: str,
 ) -> None:
-    """Render the active Detection pack workspace (Rules, Test all rules, Intel & IOCs)."""
-    if st.session_state.get("tune_notice"):
-        st.success(st.session_state["tune_notice"], icon=":material/check_circle:")
-        st.session_state["tune_notice"] = None
-    if st.session_state.get("tune_warning"):
-        st.warning(st.session_state["tune_warning"], icon=":material/warning:")
-        st.session_state["tune_warning"] = None
-
-    with st.container(border=True):
-        top_left, top_right = st.columns([2.5, 1.7], vertical_alignment="top")
-        with top_left:
-            st.subheader(pkg.campaign_slug, anchor=False)
-            model_tag = f" · `{pkg.model_used}`" if getattr(pkg, "model_used", "") else ""
-            st.caption(f"{pkg.source_label} · {pkg.created_at}{model_tag} · `output/{pkg.campaign_slug}/`")
-            st.write(pkg.campaign_summary)
-        with top_right:
-            with st.container(horizontal=True, horizontal_alignment="right"):
-                nav_json = sigma_engine.build_navigator_layer(pkg)
-                st.download_button(
-                    label="ATT&CK (.json)",
-                    data=nav_json,
-                    file_name=f"{pkg.campaign_slug}_navigator_layer.json",
-                    mime="application/json",
-                    icon=":material/map:",
-                )
-                zip_bytes = cached_build_zip_bundle(pkg.model_dump_json(), target_siem, pipeline)
-                st.download_button(
-                    label="Download pack (.zip)",
-                    data=zip_bytes,
-                    file_name=f"{pkg.campaign_slug}_{target_siem}.zip",
-                    mime="application/zip",
-                    icon=":material/archive:",
-                    type="primary",
-                )
+    """Render the clean Detections workbench inside a Project (Rules inspector + Test all rules)."""
+    if not pkg.rules:
+        with st.container(border=True):
+            st.markdown("**No Sigma detections generated yet**")
+            st.caption(
+                "Add one or more CTI reports under **1. Sources** and click **Generate detection pack** "
+                "to draft validated kill-chain Sigma rules for this project."
+            )
+            if st.button("Go to Sources", icon=":material/arrow_back:", type="primary", key="empty_det_goto_src"):
+                st.session_state["_pending_project_tab"] = "1. Sources"
+                st.rerun()
+        return
 
     qualities = [cached_rule_quality(r.sigma_rule_yaml) for r in pkg.rules]
 
-    pack_tab_rules, pack_tab_batch, pack_tab_intel = st.tabs(["Rules", "Test all rules", "Intel & IOCs"])
+    pack_tab_rules, pack_tab_batch = st.tabs([f"Rules ({len(pkg.rules)})", "Test all rules"])
 
     with pack_tab_rules:
         overview_rows = [
@@ -161,8 +136,10 @@ def render_detection_pack_view(
                     for fp in rule.false_positives:
                         st.markdown(f"- {fp}")
 
-                    render_sigmahq_overlap(idx, rule)
-                    render_atomic_red_team_ideas(idx, rule)
+                    # Progressive disclosure: keep secondary community lookups clean and collapsed until needed
+                    with st.expander("Community overlap & purple-team ideas (SigmaHQ · Atomic Red Team)", expanded=False):
+                        render_sigmahq_overlap(idx, rule)
+                        render_atomic_red_team_ideas(idx, rule)
 
                 with col_right:
                     render_siem_query_panel(
@@ -188,7 +165,6 @@ def render_detection_pack_view(
                 pending_yaml_key = f"_pending_yaml_{idx}_{rule.rule_slug}"
                 diff_key = f"_pack_last_diff_{pkg.campaign_slug}_{idx}_{rule.rule_slug}"
 
-                # Before/After YAML diff & Undo banner after manual edit or AI tuning
                 last_diff = st.session_state.get(diff_key)
                 if last_diff and last_diff.get("new") == rule.sigma_rule_yaml:
                     render_yaml_diff_panel(
@@ -334,125 +310,3 @@ def render_detection_pack_view(
 
     with pack_tab_batch:
         render_campaign_dry_run(pkg)
-
-    with pack_tab_intel:
-        st.caption(
-            "Saved CISA KEV CVEs and VirusTotal / Abuse.ch IOC enrichment persisted in "
-            f"`output/{pkg.campaign_slug}/package.json` and included in `.zip` exports."
-        )
-        pkg_cves = list(getattr(pkg, "enriched_cves", []) or [])
-        pkg_iocs = list(getattr(pkg, "enriched_iocs", []) or [])
-        if pkg_cves:
-            st.markdown("**CISA KEV CVEs**")
-            saved_kev_rows = [
-                {
-                    "CVE": item.get("cve_id", "—"),
-                    "CISA KEV": "Exploited (KEV)" if item.get("in_kev") else "Not in KEV",
-                    "Vendor / Product": (
-                        f"{item.get('vendor', '—')} · {item.get('product', '—')}" if item.get("in_kev") else "—"
-                    ),
-                    "Vulnerability": item.get("name", "—"),
-                    "Ransomware": item.get("ransomware_use", "—"),
-                    "Due date": item.get("due_date", "—"),
-                }
-                for item in pkg_cves
-            ]
-            st.dataframe(
-                saved_kev_rows,
-                width="stretch",
-                hide_index=True,
-                alt="Persisted CISA KEV CVE enrichment results for this detection pack",
-            )
-
-        if pkg_iocs:
-            st.markdown("**Enriched IOCs (VirusTotal & Abuse.ch)**")
-            saved_ioc_rows = [
-                {
-                    "Type": str(row.get("ioc_type", "")).upper(),
-                    "Indicator": row.get("indicator", ""),
-                    "VirusTotal": row.get("vt_score", "—"),
-                    "Verdict": row.get("vt_verdict", "—"),
-                    "Abuse.ch": row.get("abusech", "—"),
-                    "PE OriginalFileName": row.get("original_filename", "—"),
-                }
-                for row in pkg_iocs
-            ]
-            st.dataframe(
-                saved_ioc_rows,
-                width="stretch",
-                hide_index=True,
-                alt="Persisted VirusTotal and Abuse.ch IOC enrichment results for this detection pack",
-            )
-            ic1, ic2 = st.columns([3, 1.3], vertical_alignment="bottom")
-            with ic1:
-                pick_idx = st.selectbox(
-                    "Inspect saved IOC in VirusTotal view",
-                    options=range(len(pkg_iocs)),
-                    format_func=lambda i: (
-                        f"[{str(pkg_iocs[i].get('ioc_type', '')).upper()}] "
-                        f"{pkg_iocs[i].get('indicator', '')}"
-                    ),
-                    key=f"pack_ioc_pick_{pkg.campaign_slug}",
-                )
-            with ic2:
-                if st.button(
-                    "Open VT view",
-                    icon=":material/travel_explore:",
-                    type="primary",
-                    width="stretch",
-                    key=f"pack_open_vt_{pkg.campaign_slug}",
-                ):
-                    picked_ioc = pkg_iocs[pick_idx]
-                    show_intel_modal(picked_ioc["indicator"], picked_ioc.get("ioc_type"))
-
-            pack_ioc_buckets = intel_enrichment.extract_iocs_from_enriched_list(pkg_iocs)
-            hunt_fmt = target_siem if target_siem in intel_enrichment.IOC_HUNT_FORMATS else "lucene"
-            render_ioc_hunt_query_panel(
-                pack_ioc_buckets,
-                key_prefix=f"pack_{pkg.campaign_slug}",
-                default_format=hunt_fmt,
-            )
-
-        if not pkg_cves and not pkg_iocs:
-            st.caption("No enriched CVEs or IOCs saved with this pack yet.")
-
-        with st.container(border=True):
-            st.markdown("**Add & save IOC/CVE enrichment to this pack**")
-            add_intel_text = st.text_area(
-                "Paste CVEs, hashes, IPs, domains, or URLs to enrich and attach to this pack",
-                height=90,
-                label_visibility="collapsed",
-                placeholder="Paste CVEs, SHA-256 hashes, IPs, or domains to enrich and save into package.json...",
-                key=f"pack_add_intel_{pkg.campaign_slug}",
-            )
-            if st.button(
-                "Enrich & save to pack",
-                icon=":material/bolt:",
-                disabled=not add_intel_text.strip(),
-                key=f"pack_enrich_save_btn_{pkg.campaign_slug}",
-            ):
-                with st.spinner("Running CISA KEV, Abuse.ch, and VirusTotal enrichment..."):
-                    new_batch = intel_enrichment.batch_enrich_report(add_intel_text, max_vt_live=3, max_abusech=10)
-                    existing_cves = {c.get("cve_id"): c for c in pkg_cves}
-                    for c in new_batch["cves"]:
-                        existing_cves[c["cve_id"]] = c
-                    pkg.enriched_cves = list(existing_cves.values())
-
-                    existing_iocs = {r.get("indicator"): r for r in pkg_iocs}
-                    for row in new_batch["iocs"]:
-                        existing_iocs[row["indicator"]] = {
-                            "indicator": row["indicator"],
-                            "ioc_type": row["ioc_type"],
-                            "vt_score": row["vt_score"],
-                            "vt_verdict": row["vt_verdict"],
-                            "abusech": row["abusech"],
-                            "original_filename": row["original_filename"],
-                            "vt_gui_url": row.get("vt_gui_url", ""),
-                        }
-                    pkg.enriched_iocs = list(existing_iocs.values())
-                    sigma_engine.save_package_to_disk(pkg)
-                    st.session_state["last_pkg"] = pkg
-                    st.session_state["tune_notice"] = (
-                        f"Saved {len(pkg.enriched_cves)} CVE(s) and {len(pkg.enriched_iocs)} IOC(s) to `{pkg.campaign_slug}`."
-                    )
-                    st.rerun()

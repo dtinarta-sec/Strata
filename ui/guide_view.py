@@ -162,12 +162,12 @@ def render_how_it_works_guide() -> None:
             )
 
     with st.container(border=True):
-        st.markdown("#### Quick personal workflow when you find a report online")
+        st.markdown("#### Quick personal workflow for a new threat investigation")
         st.markdown(
-            "1. **Fetch or slice**: Paste the URL in **New analysis → URL** (or print the article to PDF and extract only the technical TTP pages).\n"
-            "2. **Enrich & trim**: Optionally batch-enrich CVEs/IOCs, remove boilerplate, and pick your rule focus & target OS.\n"
-            "3. **Generate & triage**: Run **Generate detection pack**, check the **Quality** column, and choose your SIEM target + compatible pipeline in the sidebar.\n"
-            "4. **Verify & lock**: Test each rule under **Dry-run test** using real SIEM/Event Viewer logs (or AI sample logs), then click **Save as regression fixture**.\n"
-            "5. **Tune safely**: Exclude legitimate environment tools in **Edit & tune**—inspect the before/after YAML diff, undo if needed, and verify saved fixtures stay green.\n"
-            "6. **Promote & export**: Save verified rules to your **Rule library**, organize with lifecycle statuses/tags, and export `.zip` packs or **Combined ATT&CK** layers."
+            "1. **Create a project**: Click **New project** on **Projects Home** (e.g. *Gentlemen Ransomware Hunt*).\n"
+            "2. **Collect multiple CTI sources**: Under **1. Sources**, add one or more URLs, sliced PDFs, or pasted notes, trim boilerplate, and pick your rule focus & target OS.\n"
+            "3. **Pool & enrich intel**: Open **2. Intel & IOCs** to batch-enrich pooled CVEs (CISA KEV) and IOCs (VT + Abuse.ch), grab zero-cost IOC hunt queries, and toggle feeding enriched intel to Gemini.\n"
+            "4. **Generate & Smart-Append**: Run **Generate detection pack** (or later add another report and click **Smart-append new rules** without duplicating existing coverage).\n"
+            "5. **Verify & tune**: Inspect compiled SIEM queries, test JSON/XML/`.evtx` logs in **Dry-run test**, save regression fixtures, and tune with before/after YAML diffs + Undo.\n"
+            "6. **Curate & track coverage**: Promote verified rules to **Rule library**, monitor blind spots & required Event IDs in **ATT&CK map**, and export `.zip` or **Git / CI** repos."
         )

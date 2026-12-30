@@ -181,16 +181,53 @@ class SigmaRuleItem(BaseModel):
     )
 
 
-class DetectionPackage(BaseModel):
+class ProjectSource(BaseModel):
+    source_id: str = Field(default_factory=lambda: f"src_{uuid.uuid4().hex[:8]}")
+    title: str
+    source_type: str = "paste"  # url | pdf | file | paste | sample
+    origin: str = ""
+    content: str
+    included: bool = True
+    added_at: str = Field(default_factory=lambda: datetime.now().strftime("%Y-%m-%d %H:%M"))
+
+
+class GeneratedPackageResponse(BaseModel):
+    """Focused structured-output schema passed to Vertex AI (excludes local project/intel metadata)."""
+
     campaign_slug: str = Field(
         description="Short lowercase snake_case name for the overall intrusion (e.g., confluence_lockbit_intrusion)"
     )
     campaign_summary: str = Field(
         description="2-3 sentence technical summary of the intrusion flow from initial access to objective"
     )
+    rules: list[SigmaRuleItem] = Field(
+        description="List of distinct, high-signal Sigma rules covering different stages of the attack chain"
+    )
+
+
+class DetectionPackage(BaseModel):
+    campaign_slug: str = Field(
+        description="Short lowercase snake_case name for the overall intrusion (e.g., confluence_lockbit_intrusion)"
+    )
+    project_name: str = Field(
+        default="",
+        description="Human-readable investigation/project display name",
+    )
+    project_description: str = Field(
+        default="",
+        description="Optional short analyst brief for this project",
+    )
+    campaign_summary: str = Field(
+        default="",
+        description="2-3 sentence technical summary of the intrusion flow from initial access to objective",
+    )
     created_at: str = Field(
         default_factory=lambda: datetime.now().strftime("%Y-%m-%d %H:%M"),
         description="Local timestamp when generated",
+    )
+    updated_at: str = Field(
+        default="",
+        description="Local timestamp when last modified",
     )
     source_label: str = Field(
         default="Manual Text Input",
@@ -200,8 +237,17 @@ class DetectionPackage(BaseModel):
         default="",
         description="Vertex AI model identifier used to draft this detection pack",
     )
+    sources: list[ProjectSource] = Field(
+        default_factory=list,
+        description="Multi-report CTI sources attached to this project",
+    )
+    include_intel_in_prompt: bool = Field(
+        default=True,
+        description="Automatically include enriched KEV/VT/Abuse.ch behavioral context when generating rules",
+    )
     rules: list[SigmaRuleItem] = Field(
-        description="List of distinct, high-signal Sigma rules covering different stages of the attack chain"
+        default_factory=list,
+        description="List of distinct, high-signal Sigma rules covering different stages of the attack chain",
     )
     enriched_cves: list[dict[str, Any]] = Field(
         default_factory=list,
@@ -734,8 +780,13 @@ def generate_kill_chain_package(
     rule_depth: str = "Auto (3–5 kill-chain)",
     target_env: str = "Auto-detect",
     model_name: str | None = None,
+    existing_rules: list[SigmaRuleItem] | None = None,
 ) -> tuple[DetectionPackage | None, str]:
-    """Generate and self-heal a multi-stage kill-chain Sigma detection package."""
+    """Generate and self-heal a multi-stage kill-chain Sigma detection package.
+
+    When `existing_rules` is provided (Smart Append mode), instructs Gemini to draft ONLY new,
+    non-duplicate rules for behaviors not already covered by the existing project rules.
+    """
     notify = on_status or (lambda _msg: None)
     active_model = (model_name or DEFAULT_MODEL).strip() or DEFAULT_MODEL
     depth_guidance = RULE_DEPTH_PRESETS.get(rule_depth, RULE_DEPTH_PRESETS["Auto (3–5 kill-chain)"])
@@ -744,13 +795,25 @@ def generate_kill_chain_package(
         if target_env and target_env != "Auto-detect"
         else ""
     )
+    existing_guidance = ""
+    if existing_rules:
+        existing_lines = [
+            f"- {r.rule_slug} ({r.kill_chain_phase} | {r.mitre_technique}): {r.hunt_hypothesis[:140]}"
+            for r in existing_rules
+        ]
+        existing_guidance = (
+            "\n\nSMART APPEND MODE: This project ALREADY contains the following validated Sigma rules:\n"
+            + "\n".join(existing_lines)
+            + "\nDo NOT duplicate any of the existing rules above. Draft ONLY net-new Sigma rules covering "
+            "distinct behaviors, tools, or kill-chain stages in the provided CTI that are NOT yet covered."
+        )
     try:
         client = get_genai_client()
         today = datetime.now().strftime("%Y-%m-%d")
 
         system_instruction = (
             f"You are a Senior Detection Engineer. Today's date is {today}. "
-            f"Analyze the provided CTI report and extract a multi-stage kill-chain detection package containing {depth_guidance}. "
+            f"Analyze the provided CTI report(s) and extract a multi-stage kill-chain detection package containing {depth_guidance}. "
             "Cover separate phases of the intrusion (e.g., Initial Access, Execution, Persistence, Credential Access, "
             "Lateral Movement, Exfiltration) rather than duplicating the same binary. "
             f"{env_guidance}"
@@ -762,25 +825,33 @@ def generate_kill_chain_package(
             "Use standard Sigma/Sysmon field names (Image, CommandLine, ParentImage, OriginalFileName, TargetFilename, "
             "DestinationHostname, QueryName) and set the Sigma date field to today's date. "
             "Output pure YAML in sigma_rule_yaml without markdown backticks."
+            f"{existing_guidance}"
         )
 
-        notify(f"Extracting kill-chain behaviors and drafting Sigma rules via Vertex AI (`{active_model}`)...")
+        mode_label = "Smart Append" if existing_rules else "fresh pack"
+        notify(f"Extracting kill-chain behaviors ({mode_label}) via Vertex AI (`{active_model}`)...")
         response = client.models.generate_content(
             model=active_model,
-            contents=f"Analyze this CTI report and generate a kill-chain detection pack:\n\n{cti_text}",
+            contents=f"Analyze this CTI report material and generate a kill-chain detection pack:\n\n{cti_text}",
             config=types.GenerateContentConfig(
                 system_instruction=system_instruction,
                 temperature=0.2,
                 response_mime_type="application/json",
-                response_schema=DetectionPackage,
+                response_schema=GeneratedPackageResponse,
             ),
         )
 
-        pkg: DetectionPackage = response.parsed
-        pkg.campaign_slug = sanitize_slug(pkg.campaign_slug, fallback="cti_campaign")
-        pkg.created_at = datetime.now().strftime("%Y-%m-%d %H:%M")
-        pkg.source_label = source_label
-        pkg.model_used = active_model
+        gen_resp: GeneratedPackageResponse = response.parsed
+        now_ts = datetime.now().strftime("%Y-%m-%d %H:%M")
+        pkg = DetectionPackage(
+            campaign_slug=sanitize_slug(gen_resp.campaign_slug, fallback="cti_campaign"),
+            campaign_summary=gen_resp.campaign_summary,
+            created_at=now_ts,
+            updated_at=now_ts,
+            source_label=source_label,
+            model_used=active_model,
+            rules=list(gen_resp.rules),
+        )
         validated_rules: list[SigmaRuleItem] = []
 
         for idx, rule in enumerate(pkg.rules, start=1):
@@ -812,6 +883,58 @@ def generate_kill_chain_package(
         err_msg = format_genai_error(exc, model_name=active_model)
         notify(f"[ERROR] {err_msg}")
         return None, err_msg
+
+
+def transcribe_cti_images(
+    images: list[tuple[str, bytes, str]],
+    model_name: str | None = None,
+    context_hint: str = "",
+) -> tuple[str | None, str]:
+    """Use Vertex AI Gemini multimodal vision to transcribe technical CTI screenshots into clean text.
+
+    Each item in `images` is `(label, raw_bytes, mime_type)`. Preserves verbatim command lines,
+    parent/child process trees, file paths, registry keys, Event IDs, and IOCs so they feed both
+    the Project Intel & IOCs hub and Sigma rule generation.
+    """
+    if not images:
+        return None, "Provide at least one screenshot image to transcribe."
+
+    active_model = (model_name or DEFAULT_MODEL).strip() or DEFAULT_MODEL
+    batch = images[:8]
+    try:
+        client = get_genai_client()
+        prompt_parts: list[Any] = [
+            (
+                "You are a Senior Threat Intelligence & Detection Engineer reading technical screenshots from a "
+                "cyber threat report (such as terminal command lines, PowerShell/bash scripts, Process Hacker / "
+                "Sysmon / Event Viewer logs, sandbox process trees, registry editor keys, SIEM tables, or network captures).\n\n"
+                "Extract ALL actionable technical telemetry verbatim from each screenshot:\n"
+                "- Exact command lines, flags, script code, DLL export names/ordinals, and arguments\n"
+                "- Parent -> child process chains, executable names, and full file paths\n"
+                "- Registry keys/values, scheduled task names, service names, and Event IDs\n"
+                "- Network indicators (IPs, domains, URLs, ports, user-agents) and file hashes\n"
+                "- Output clean Markdown with one `### Screenshot: <label>` section per image.\n"
+                "- Preserve literal syntax accurately; NEVER invent text not visible in the image.\n"
+                "- If a screenshot is purely decorative (e.g. a banner or generic icon), write "
+                "`No actionable technical telemetry visible.` for that image."
+                + (f"\n\nSource context: {context_hint}" if context_hint else "")
+            )
+        ]
+        for label, raw_bytes, mime_type in batch:
+            prompt_parts.append(f"Image label: {label}")
+            prompt_parts.append(types.Part.from_bytes(data=raw_bytes, mime_type=mime_type))
+
+        response = client.models.generate_content(
+            model=active_model,
+            contents=prompt_parts,
+            config=types.GenerateContentConfig(temperature=0.1),
+        )
+        extracted_text = (getattr(response, "text", None) or "").strip()
+        if not extracted_text:
+            return None, "Gemini returned an empty transcription for the provided screenshot(s)."
+        return extracted_text, "OK"
+    except Exception as exc:
+        return None, format_genai_error(exc, model_name=active_model)
 
 
 def _extract_rule_attack_tags(yaml_text: str, mitre_technique: str, kill_chain_phase: str) -> tuple[list[str], list[str]]:
@@ -1257,8 +1380,9 @@ def _safe_campaign_dir(campaign_slug: str, output_root: Path) -> Path:
 
 
 def save_package_to_disk(pkg: DetectionPackage, output_root: Path = OUTPUT_ROOT) -> Path:
-    """Persist rules, Navigator layer, and package.json under `output/<campaign_slug>/`."""
+    """Persist project metadata, sources, rules, Navigator layer, and package.json under `output/<campaign_slug>/`."""
     pkg.campaign_slug = sanitize_slug(pkg.campaign_slug, fallback="cti_campaign")
+    pkg.updated_at = datetime.now().strftime("%Y-%m-%d %H:%M")
     out_dir = _safe_campaign_dir(pkg.campaign_slug, output_root)
     out_dir.mkdir(parents=True, exist_ok=True)
 
